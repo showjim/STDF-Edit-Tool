@@ -209,6 +209,7 @@ class Viewer(QMainWindow):
         self.progress = QProgressBar()
         self.progress.setFixedWidth(150)
         self.cancel = QPushButton("Cancel")
+        self.cancel.clicked.connect(self._interrupt)
         footer.addWidget(self.status, 1)
         footer.addWidget(self.progress)
         footer.addWidget(self.cancel)
@@ -232,7 +233,7 @@ class Viewer(QMainWindow):
 
     @Slot()
     def _choose_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Open STDF", "", "STDF files (*.std *.stdf)")
+        path, _ = QFileDialog.getOpenFileName(self, "Open STDF", "", "STDF files (*.std *.stdf *.gz)")
         if path:
             self.open_path(Path(path))
 
@@ -269,11 +270,24 @@ class Viewer(QMainWindow):
         worker.page_ready.connect(self.model.accept_page)
         worker.fields_ready.connect(self._populate_fields)
         worker.progress.connect(self._update_progress)
-        worker.failed.connect(self._failed)
+        worker.unpacking.connect(self._unpacking)
+        worker.stopped.connect(self._stopped)
         self._thread.start()
+
+    @Slot(int)
+    def _unpacking(self, percent: int) -> None:
+        if self.sender() is self._worker:
+            self.status.setText("Decompressing STDF...")
+            self.progress.setValue(percent)
+
+    @Slot()
+    def _interrupt(self) -> None:
+        if self._thread is not None:
+            self._thread.requestInterruption()
 
     def _stop_worker(self) -> None:
         if self._thread is not None:
+            self._interrupt()
             self._thread.quit()
             self._thread.wait()
             self._thread.deleteLater()
@@ -285,7 +299,7 @@ class Viewer(QMainWindow):
         super().closeEvent(event)
 
     @Slot(str)
-    def _failed(self, message: str) -> None:
+    def _stopped(self, message: str) -> None:
         if self.sender() is not self._worker:
             return
         self._stop_worker()
@@ -294,7 +308,7 @@ class Viewer(QMainWindow):
         self.types.clear()
         self.model.reset_view()
         self._show_record()
-        self.status.setText(f"Could not read file: {message}")
+        self.status.setText(message)
 
     @Slot(object)
     def _update_progress(self, update: Progress) -> None:

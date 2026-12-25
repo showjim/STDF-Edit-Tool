@@ -1,12 +1,15 @@
-"""Incremental, read-only indexing of uncompressed STDF V4 and V4-2007.1 files."""
+"""Incremental, read-only indexing of STDF V4 and V4-2007.1 files."""
 
+import gzip
+import os
+import zlib
 from collections import Counter
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager
 from io import SEEK_CUR, SEEK_END
 from pathlib import Path
 from struct import Struct
-from tempfile import SpooledTemporaryFile
+from tempfile import SpooledTemporaryFile, TemporaryFile, gettempdir
 from typing import IO, NamedTuple
 
 from .stdf_type_V4_2007_1 import TYPE
@@ -131,11 +134,47 @@ class RecordIndex:
         ]
 
 
+def local_temp_dir() -> Path:
+    directory = Path(gettempdir()).resolve()
+    cloud_roots = (os.getenv(key) for key in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer"))
+    if directory.drive.startswith("\\\\") or any(
+        root and directory.is_relative_to(Path(root).resolve()) for root in cloud_roots
+    ):
+        raise OSError("Choose a local temporary directory outside OneDrive for STDF processing")
+    return directory
+
+
+def _unpack(source: IO[bytes], target: IO[bytes], progress: Callable[[int, int], None] | None) -> None:
+    size = source.seek(0, SEEK_END)
+    source.seek(0)
+    try:
+        with gzip.GzipFile(fileobj=source, mode="rb") as compressed:
+            while True:
+                if progress:
+                    progress(source.tell(), size)
+                block = compressed.read(1024 * 1024)
+                if not block:
+                    break
+                target.write(block)
+    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise StdfFormatError(0, f"Invalid gzip stream: {exc}") from exc
+    target.seek(0)
+
+
 @contextmanager
-def open_index(path: str | Path) -> Generator[RecordIndex, None, None]:
-    """Open a blank index and release its temporary storage on exit."""
+def open_index(
+    path: str | Path, *, on_decompress: Callable[[int, int], None] | None = None,
+) -> Generator[RecordIndex, None, None]:
+    """Open an index. Offsets always refer to the uncompressed stream."""
     path = Path(path)
-    if path.suffix.lower() not in (".std", ".stdf"):
-        raise ValueError("Expected an uncompressed .std or .stdf file")
-    with path.open("rb") as source, SpooledTemporaryFile(max_size=_MEMORY_LIMIT) as entries:
+    if path.suffix.lower() not in (".std", ".stdf", ".gz"):
+        raise ValueError("Expected a .std, .stdf or gzip-compressed STDF file")
+    directory = local_temp_dir()
+    with ExitStack() as stack:
+        source: IO[bytes] = stack.enter_context(path.open("rb"))
+        if path.suffix.lower() == ".gz":
+            unpacked = stack.enter_context(TemporaryFile(mode="w+b", dir=directory))
+            _unpack(source, unpacked, on_decompress)
+            source = unpacked
+        entries = stack.enter_context(SpooledTemporaryFile(max_size=_MEMORY_LIMIT, dir=directory))
         yield RecordIndex(source, entries)

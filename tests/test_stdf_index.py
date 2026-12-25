@@ -1,6 +1,9 @@
+import gzip
 import unittest
+from concurrent.futures import CancelledError
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from stdf_edit_tool.index import StdfFormatError, open_index
 
@@ -66,3 +69,32 @@ class RecordIndexTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(StdfFormatError):
                 with open_index(self.sample(data)) as index:
                     index.scan()
+
+    def test_gzip_offsets_and_counts_match_and_temporary_data_is_removed(self):
+        with TemporaryDirectory() as folder, patch("tempfile.tempdir", folder):
+            path = Path(folder) / "demo.stdf.gz"
+            path.write_bytes(gzip.compress(DEMO.read_bytes(), compresslevel=1))
+            with open_index(DEMO) as plain, open_index(path) as compressed:
+                plain.scan()
+                compressed.scan()
+                self.assertEqual(compressed.counts, plain.counts)
+                self.assertEqual(compressed.record(12), plain.record(12))
+                self.assertEqual(compressed.payload(compressed.record(12)), plain.payload(plain.record(12)))
+            self.assertEqual(list(Path(folder).iterdir()), [path])
+
+    def test_cancelled_or_corrupt_gzip_leaves_no_temporary_data(self):
+        def interrupt(read: int, size: int) -> None:
+            if read > 0:
+                raise CancelledError
+
+        with TemporaryDirectory() as folder, patch("tempfile.tempdir", folder):
+            path = Path(folder) / "demo.std.gz"
+            data = gzip.compress(FAR + b"\x00\x00\x14\x14" * 300_000)
+            path.write_bytes(data)
+            with self.assertRaises(CancelledError), open_index(path, on_decompress=interrupt):
+                self.fail("Cancelled input must not produce an index")
+            self.assertEqual(list(Path(folder).iterdir()), [path])
+            path.write_bytes(data[:-4])
+            with self.assertRaisesRegex(StdfFormatError, "gzip"), open_index(path):
+                self.fail("Broken input must not produce an index")
+            self.assertEqual(list(Path(folder).iterdir()), [path])

@@ -1,6 +1,7 @@
 """The file worker owns the index. The GUI keeps only recently viewed pages."""
 
 from collections import OrderedDict
+from concurrent.futures import CancelledError
 from contextlib import ExitStack
 from dataclasses import dataclass
 from io import SEEK_END
@@ -9,10 +10,10 @@ from struct import Struct
 from tempfile import SpooledTemporaryFile
 from time import monotonic
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, QThread, Qt, QTimer, Signal, Slot
 
 from .fields import Field, FieldError, RecordRow, decode_fields
-from .index import RecordHeader, StdfFormatError, open_index
+from .index import RecordHeader, StdfFormatError, local_temp_dir, open_index
 from .search import Query, Search
 
 
@@ -37,9 +38,10 @@ class Progress:
 
 class FileWorker(QObject):
     progress = Signal(object)
+    unpacking = Signal(int)
     page_ready = Signal(int, int, object)
     fields_ready = Signal(int, object, str)
-    failed = Signal(str)
+    stopped = Signal(str)
 
     def __init__(self, path: Path, revision: int) -> None:
         super().__init__()
@@ -58,12 +60,27 @@ class FileWorker(QObject):
     @Slot()
     def start(self) -> None:
         try:
-            self._index = self._resources.enter_context(open_index(self.path))
-            self._matches = self._resources.enter_context(SpooledTemporaryFile(max_size=4 * 1024 * 1024))
-        except (OSError, ValueError) as exc:
-            self.failed.emit(str(exc))
+            self._index = self._resources.enter_context(open_index(self.path, on_decompress=self._unpacking))
+            self._matches = self._resources.enter_context(
+                SpooledTemporaryFile(max_size=4 * 1024 * 1024, dir=local_temp_dir())
+            )
+        except CancelledError:
+            self.stopped.emit("Opening cancelled. No records indexed.")
             return
+        except (OSError, ValueError) as exc:
+            self._fail(exc)
+            return
+        self._last_update = 0.0
         self._timer.start()
+
+    def _unpacking(self, read: int, size: int) -> None:
+        # Queued slots cannot run until the gzip stream has finished opening.
+        if QThread.currentThread().isInterruptionRequested():
+            raise CancelledError
+        now = monotonic()
+        if now - self._last_update >= 0.05:
+            self._last_update = now
+            self.unpacking.emit(min(99, read * 100 // max(1, size)))
 
     @Slot()
     def close(self) -> None:
@@ -92,9 +109,9 @@ class FileWorker(QObject):
             return
         self._timer.start()
 
-    def _fail(self, exc: OSError | StdfFormatError) -> None:
+    def _fail(self, exc: OSError | ValueError) -> None:
         self._timer.stop()
-        self.failed.emit(str(exc))
+        self.stopped.emit(f"Could not read file: {exc}")
 
     @Slot()
     def _advance(self) -> None:

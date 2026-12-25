@@ -20,6 +20,12 @@ the table. **Show in file** shows the surrounding records; use **Back** to
 return to the filter. **Go** (`Ctrl+G`) uses the original record number.
 Cancelling a scan leaves the records already indexed available to browse.
 
+Open `.std`, `.stdf` or gzip-compressed STDF files. Gzip input is unpacked
+in a local temporary file before indexing. Cancel during decompression to
+discard it. Once open, the temporary file is needed for browsing and is
+removed when you close the viewer or open another file. Offsets always
+refer to uncompressed bytes.
+
 Select a row to inspect its stored fields. Click a field to read or copy its
 full value. **Not stored** means the field is absent, not zero. The viewer
 does not fill in defaults from earlier records. Unknown records display as
@@ -42,8 +48,8 @@ The existing desktop app displays, splits, merges and edits STDF files.
 
 ## Read-only record index
 
-The new Python backend indexes uncompressed `.std` and `.stdf` files without
-loading all test results into memory. It is independent of the existing GUI.
+The Python backend indexes records without loading all test results into
+memory. It is independent of the GUI.
 
 ```python
 from pathlib import Path
