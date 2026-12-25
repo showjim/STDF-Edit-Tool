@@ -230,10 +230,15 @@ class FileWorker(QObject):
 
     @Slot(object, object, object)
     def save(self, changes: list[Change], target: Path, cancel: Event) -> None:
+        last_percent = -1
+
         def progress(percent: int) -> None:
+            nonlocal last_percent
             if cancel.is_set():
                 raise CancelledError
-            self.saving.emit(percent)
+            if percent != last_percent:
+                self.saving.emit(percent)
+                last_percent = percent
 
         try:
             save_copy(self._index, changes, target, progress, reviewed=self._reviewed_patches)

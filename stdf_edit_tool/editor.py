@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QLabel, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
-from .edits import EDITABLE, Change
+from .edits import EDITABLE, Change, can_delete
 from .fields import Field
 from .index import FILE_FILTER, RecordHeader
 from .model import FileWorker
@@ -91,22 +91,25 @@ class EditBar(QWidget):
         self.edit.setEnabled(enabled and bool(self._values))
         self.field.setEnabled(self.edit.isEnabled())
         self.insert.setEnabled(enabled and self._header is not None)
-        self.delete.setEnabled(enabled and self._header is not None and self._header.name == "DTR")
+        self.delete.setEnabled(enabled and can_delete(self._header))
         self.undo.setEnabled(enabled and bool(self._changes))
         self.review.setEnabled(self.undo.isEnabled())
         self.cancel.setVisible(self._cancel is not None)
         if not self._busy:
             self.status.setText(f"Original view  |  {len(self._changes)} pending")
 
+    def _confirm(self, title: str, question: str) -> bool:
+        return QMessageBox.question(
+            self.window(), title, question,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        ) == QMessageBox.StandardButton.Yes
+
     def can_leave(self) -> bool:
         if self._busy:
             return False
         if not self._changes:
             return True
-        return QMessageBox.question(
-            self, "Discard changes?", "Discard all pending edits without saving a copy?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
-        ) == QMessageBox.StandardButton.Yes
+        return self._confirm("Discard changes?", "Discard all pending edits without saving a copy?")
 
     @Slot()
     def _toggle(self) -> None:
@@ -114,13 +117,11 @@ class EditBar(QWidget):
             if self.can_leave():
                 self._reset()
             return
-        answer = QMessageBox.question(
-            self.window(), "Enable text editing?",
+        if self._confirm(
+            "Enable text editing?",
             "Stage descriptions and DTR text changes for a new copy?\n"
             "You will still see the original records. Test results and bins stay read-only.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
-        )
-        if answer == QMessageBox.StandardButton.Yes:
+        ):
             self.mode.setText("Exit edit mode")
             self.show()
 
@@ -151,12 +152,10 @@ class EditBar(QWidget):
         if not self._header:
             return
         number = self._header.number
-        answer = QMessageBox.question(
-            self, "Delete DTR?", f"Remove DTR #{number} from the copy?\n"
+        if self._confirm(
+            "Delete DTR?", f"Remove DTR #{number} from the copy?\n"
             "DTRs can contain alarm or diagnostic messages. Review the text before saving.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
-        )
-        if answer == QMessageBox.StandardButton.Yes:
+        ):
             self._preview([*self._changes, Change(number, "delete")])
 
     @Slot()

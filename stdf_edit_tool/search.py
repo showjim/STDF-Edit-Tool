@@ -3,7 +3,7 @@
 from collections import deque
 from dataclasses import dataclass
 
-from .fields import Field, FieldError, Value, read_fields, test_prefix, verdict
+from .fields import Field, FieldError, Value, Verdict, read_fields, test_prefix, verdict
 from .index import RecordHeader, RecordIndex
 
 
@@ -138,7 +138,7 @@ class Search:
                 return False
         if query.by_part and not self._in_part(header.number, values):
             return False
-        if query.failures and verdict(values) != "Fail":
+        if query.failures and verdict(values) is not Verdict.FAIL:
             return False
         if not self._text:
             return True

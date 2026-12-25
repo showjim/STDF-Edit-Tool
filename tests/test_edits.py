@@ -142,3 +142,10 @@ class EditTests(unittest.TestCase):
             index.scan()
             save_copy(index, [Change(4, "delete")], target, check_staging)
         self.assertTrue(target.exists())
+
+    def test_insert_verification_reads_saved_text_without_the_writer_encoder(self):
+        with open_index(self.path) as index, patch("stdf_edit_tool.edits._encode_text", return_value=b"\x03bad"):
+            index.scan()
+            with self.assertRaisesRegex(OSError, "verification"):
+                save_copy(index, [Change(4, "insert", "expected")], self.target)
+        self.assertFalse(self.target.exists())

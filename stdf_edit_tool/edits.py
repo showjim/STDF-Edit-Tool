@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
 
-from .fields import Field, decode_fields
+from .fields import Field, decode_fields, read_fields
 from .index import FILE_SUFFIXES, LOCAL_TEMP, RecordHeader, RecordIndex, open_index
 from .stdf_type_V4_2007_1 import TYPE
 
@@ -38,6 +38,10 @@ class Patch:
     header: RecordHeader
     replacement: bytes
     review: tuple[str, ...]
+
+
+def can_delete(header: RecordHeader | None) -> bool:
+    return header is not None and header.name == "DTR"
 
 
 def _encode_text(text: str) -> bytes:
@@ -146,7 +150,7 @@ def prepare(index: RecordIndex, changes: list[Change]) -> list[Patch]:
                     raise ValueError(f"{header.name}.{change.field} is read-only")
                 updates[change.field] = change.text
             elif change.action == "delete":
-                if header.name != "DTR" or delete:
+                if not can_delete(header) or delete:
                     raise ValueError("Only an existing, unmodified DTR can be deleted once")
                 if not raw or raw[0] != len(raw) - 1:
                     raise ValueError(f"Cannot delete malformed DTR #{number}")
@@ -201,6 +205,7 @@ def _verify_fields(index: RecordIndex, old: RecordHeader, saved: RecordIndex, ne
     after = decode_fields(new.name, written, saved.cpu_type)
     if [f.name for f in before] != [f.name for f in after]:
         raise OSError(f"Copy verification failed: unexpected fields in record #{old.number}")
+    last_edit = max(i for i, field in enumerate(before) if field.name in updates)
     for i, (src, dst) in enumerate(zip(before, after)):
         if src.name in updates:
             if dst.value != updates[src.name]:
@@ -209,7 +214,7 @@ def _verify_fields(index: RecordIndex, old: RecordHeader, saved: RecordIndex, ne
             src_end = before[i + 1].offset if i + 1 < len(before) else len(original)
             dst_end = after[i + 1].offset if i + 1 < len(after) else len(written)
             expected = original[src.offset:src_end]
-            if src.value is None and dst.value is not None:
+            if i < last_edit and src.value is None and dst.value is not None:
                 expected = _missing(src, index.cpu_type)
             if written[dst.offset:dst_end] != expected:
                 raise OSError(f"Copy verification failed: #{old.number} {src.name} changed")
@@ -263,8 +268,9 @@ def _verify_copy(index: RecordIndex, changes: list[Change], path: Path, progress
                 if change.action == "insert":
                     shift += 1
                     added = saved.record(number + shift)
+                    fields = read_fields(saved, added)
                     if (added.offset != output_pos or added.name != "DTR"
-                            or saved.payload(added) != _encode_text(change.text)):
+                            or len(fields) != 1 or fields[0].value != change.text):
                         raise OSError(f"Copy verification failed for DTR after #{number}")
                     output_pos += 4 + added.rec_len
         compare_until(index.file_size)

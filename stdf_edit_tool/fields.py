@@ -1,6 +1,7 @@
 """Decode stored STDF V4 fields without borrowing bytes from the next record."""
 
 from dataclasses import dataclass
+from enum import StrEnum
 from struct import unpack, unpack_from
 from typing import NamedTuple
 
@@ -168,24 +169,33 @@ def read_fields(index: RecordIndex, header: RecordHeader) -> list[Field]:
     return decode_fields(header.name, index.payload(header), index.cpu_type)
 
 
-def verdict(values: dict[str, Value]) -> str:
+class Verdict(StrEnum):
+    NONE = ""
+    PASS = "Pass"
+    FAIL = "Fail"
+    UNKNOWN = "Unknown"
+    NOT_RUN = "Not run"
+    ABORTED = "Aborted"
+
+
+def verdict(values: dict[str, Value]) -> Verdict:
     flags = values.get("PART_FLG")
     if isinstance(flags, int):
         if flags & 0x04:
-            return "Aborted"
+            return Verdict.ABORTED
         if flags & 0x10:
-            return "Unknown"
-        return "Fail" if flags & 0x08 else "Pass"
+            return Verdict.UNKNOWN
+        return Verdict.FAIL if flags & 0x08 else Verdict.PASS
     flags = values.get("TEST_FLG")
     if isinstance(flags, int):
         if flags & 0x10:
-            return "Not run"
+            return Verdict.NOT_RUN
         if flags & 0x20:
-            return "Aborted"
+            return Verdict.ABORTED
         if flags & 0x40:
-            return "Unknown"
-        return "Fail" if flags & 0x80 else "Pass"
-    return ""
+            return Verdict.UNKNOWN
+        return Verdict.FAIL if flags & 0x80 else Verdict.PASS
+    return Verdict.NONE
 
 
 def test_prefix(name: str, raw: bytes, cpu_type: int) -> dict[str, Value]:
@@ -248,7 +258,7 @@ class RecordRow:
             elif isinstance(count, int) and isinstance(opt, int) and not opt & 8:
                 result = f"{count} failed pin" + ("" if count == 1 else "s")
         return cls(header, location, "" if test is None else str(test), description, result,
-                   verdict(values), inherited_unit)
+                   verdict(values).value, inherited_unit)
 
 
 class RecordSummaries:
