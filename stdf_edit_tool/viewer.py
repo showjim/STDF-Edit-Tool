@@ -12,11 +12,15 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from . import __version__
 from .editor import EditBar
 from .fields import Field
 from .index import RecordHeader
 from .model import FileWorker, Progress, RecordTable
 from .search import Query
+
+
+_WINDOW_TITLE = f"STDF Viewer v{__version__}"
 
 
 def _label(text: str) -> QLabel:
@@ -94,7 +98,7 @@ class Viewer(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("STDF Viewer")
+        self.setWindowTitle(_WINDOW_TITLE)
         self.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.ico"))))
         self.resize(1180, 720)
         self._thread: QThread | None = None
@@ -264,7 +268,7 @@ class Viewer(QMainWindow):
         self.context_button.setText("Show in file")
         self.file_name.setText(path.name)
         self.file_name.setCursorPosition(0)
-        self.setWindowTitle(f"{path.name} - STDF Viewer")
+        self.setWindowTitle(f"{path.name} - {_WINDOW_TITLE}")
         self.jump.clear()
         self._set_busy(True)
         self.progress.setValue(0)

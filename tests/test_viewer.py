@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
 
+from stdf_edit_tool import __version__
 from stdf_edit_tool.index import open_index
 from stdf_edit_tool.viewer import Viewer
 
@@ -39,6 +40,13 @@ class ViewerTests(unittest.TestCase):
             if monotonic() >= deadline:
                 self.fail(f"Timed out: {self.viewer.status.text()} | {self.viewer.title.text()}")
             QTest.qWait(10)
+
+    def test_window_title_keeps_the_version_after_opening_a_file(self):
+        title = f"STDF Viewer v{__version__}"
+        self.assertEqual(self.viewer.windowTitle(), title)
+        self.viewer.open_path(DEMO)
+        self.wait_for(lambda: self.viewer.model.rowCount() > 0)
+        self.assertEqual(self.viewer.windowTitle(), f"{DEMO.name} - {title}")
 
     def test_type_filter_and_file_context_preserve_record_numbers(self):
         view = self.viewer
