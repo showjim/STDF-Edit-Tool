@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
 
 from stdf_edit_tool import __version__
+from stdf_edit_tool.fields import read_fields
 from stdf_edit_tool.index import open_index
 from stdf_edit_tool.viewer import Viewer
 
@@ -104,6 +105,34 @@ class ViewerTests(unittest.TestCase):
         self.wait_for(lambda: "MRR" in view.title.text())
         view.context_button.click()
         self.wait_for(lambda: view.model.rowCount() == 54_123 and view.model.index(0, 0).data() == 12)
+
+    def test_values_only_search_keeps_cached_results_and_selection(self):
+        self.path.write_bytes(
+            FAR + b"\x02\x00\x05\x0a\x01\x02"
+            + b"\x06\x00\x32\x1e\x05SiteA" + b"\x06\x00\x32\x1e\x05SiteB"
+        )
+        view = self.viewer
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 4)
+        view.search.text.setText("site")
+        view.search.apply.emit()
+        self.wait_for(lambda: view.model.index(0, 0).data() is not None)
+        self.assertEqual(view.model.rowCount(), 2)
+        view.table.selectRow(1)
+        self.wait_for(lambda: "DTR" in view.title.text() and "#4" in view.title.text())
+        with patch("stdf_edit_tool.search.read_fields", wraps=read_fields) as reads:
+            view.context_button.click()
+            self.wait_for(lambda: view.table.currentIndex().row() == 3)
+            view.context_button.click()
+            self.wait_for(lambda: view.table.currentIndex().row() == 1 and view.model.index(1, 0).data() == 4)
+            reads.assert_not_called()
+
+        view.search.include_names.setChecked(True)
+        view.search.apply.emit()
+        self.wait_for(lambda: view.model.rowCount() == 3 and view.model.index(0, 0).data() == 2)
+        view.search.clear.emit()
+        self.wait_for(lambda: view.model.rowCount() == 4)
+        self.assertFalse(view.search.include_names.isChecked())
 
     def test_cancel_leaves_a_browsable_prefix_and_reopening_resets_it(self):
         view = self.viewer

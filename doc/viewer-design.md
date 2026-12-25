@@ -18,8 +18,10 @@ Records scanned                  Progress                    Cancel
 
 Select a type on the left to filter the middle table. Select one record
 to see its fields on the right. Record numbers start at 1 and stay the
-same when filtered. Byte offsets start at 0. **Show in file** returns to
-the selected record in file order without losing the search.
+same when filtered. Byte offsets start at 0. **Show in file** keeps the
+current match positions and search progress. **Back to results** reuses
+them. Only a new search, clearing the filters or changing files resets them.
+Text searches match values by default; field names are opt-in.
 
 ## How it works
 

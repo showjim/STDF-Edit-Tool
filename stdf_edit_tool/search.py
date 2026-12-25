@@ -22,6 +22,7 @@ class Query:
     hard_bin: int | None = None
     soft_bin: int | None = None
     failures: bool = False
+    include_names: bool = False
 
     @property
     def by_part(self) -> bool:
@@ -139,7 +140,7 @@ class Search:
             return False
         if query.failures and verdict(values) != "Fail":
             return False
-        if not self._text or self._text in header.name.casefold():
+        if not self._text:
             return True
         if fields is None:
             fields = self._fields(index, header)
@@ -147,7 +148,8 @@ class Search:
                 return False
         return any(
             field.value is not None and (
-                self._text in field.name.casefold() or self._text in field.text.casefold()
+                (query.include_names and self._text in field.name.casefold())
+                or self._text in field.text.casefold()
             ) for field in fields
         )
 

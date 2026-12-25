@@ -40,24 +40,19 @@ record (PTR) for test `1000`, head `1`, site `0`, at byte offset `279`.
 
 ## Find failures on one site
 
-In the training example, we want to see only failed leakage measurements
-on site 2:
-
-1. Select **PTR** on the left.
-2. Press `Ctrl+F`, enter `leakage`, and enter `2` in **Site**.
-3. Check **Failures only** and click **Find**.
+Select **PTR**, check **Failures only** and click **Find**. The included
+demo returns 108 matches. To narrow the results, enter a test name or site.
 
 ![The leakage filter returns failed PTRs on site 2 and keeps their original record numbers.](img/find-failures.png)
 
-Select a match and click **Show in file** to see what happened before and
-after it. **Back to results** returns to the same match. **Clear** removes
-all filters.
+**Show in file** reveals nearby records. **Back to results** restores your
+selection without repeating the search. **Clear** removes all filters.
 
 | To find... | Use... |
 | --- | --- |
-| A field name or part of a value | Text search, which ignores uppercase and lowercase |
+| A value | `Ctrl+F` and enter text. Check **Include field names** to match names like `SITE_NUM` too. |
 | A specific test on one tester site | **Test #**, **Head** and **Site** together |
-| A device's tests by its final bin | **Part ID**, **Hard bin** or **Soft bin**. The viewer pairs part start and result records by head and site. |
+| A device's tests by bin | **Part ID**, **Hard bin** or **Soft bin** |
 | Only confirmed failures | **Failures only**. Aborted, unexecuted and unknown outcomes are excluded. |
 
 Leave unused boxes blank. The counts on the left cover the whole indexed

@@ -62,6 +62,7 @@ class FileWorker(QObject):
         self._reviewed_patches: tuple[Patch, ...] = ()
         self._revision = revision
         self._search: Search | None = None
+        self._showing_file = False
         self._search_cancelled = False
         self._matched = 0
         self._last_update = 0.0
@@ -104,13 +105,19 @@ class FileWorker(QObject):
         self._cancelled = not self._index.complete
         self._search_cancelled = self._search is not None and self._search.examined < len(self._index)
 
-    @Slot(int, object)
-    def filter_records(self, revision: int, query: Query) -> None:
+    @Slot(int, object, bool)
+    def filter_records(self, revision: int, query: Query, keep_results: bool) -> None:
         self._revision = revision
+        self._last_update = 0.0
+        if keep_results and self._search and query in (Query(), self._search.query):
+            # Context navigation changes the row mapping, not the search or its spool.
+            self._showing_file = query == Query()
+            self._timer.start()
+            return
+        self._showing_file = False
         self._search = Search(query) if query != Query() else None
         self._search_cancelled = False
         self._matched = 0
-        self._last_update = 0.0
         try:
             self._matches.seek(0)
             self._matches.truncate()
@@ -163,7 +170,7 @@ class FileWorker(QObject):
                 percent = search.examined * 100 // len(index)
             self.progress.emit(Progress(
                 self._revision, index.counts, len(index),
-                self._matched if search else len(index), percent,
+                self._matched if search and not self._showing_file else len(index), percent,
                 index.complete, self._cancelled, filtering, self._search_cancelled,
                 search.skipped if search else 0, self._error, self._edit_issue or "",
             ))
@@ -173,7 +180,7 @@ class FileWorker(QObject):
         if revision != self._revision:
             return
         try:
-            if self._search:
+            if self._search and not self._showing_file:
                 self._matches.seek(start * _NUMBER.size)
                 raw = self._matches.read(count * _NUMBER.size)
                 if len(raw) != count * _NUMBER.size:
@@ -231,7 +238,7 @@ class FileWorker(QObject):
 
 class RecordTable(QAbstractTableModel):
     request_page = Signal(int, int, int)
-    filter_changed = Signal(int, object)
+    filter_changed = Signal(int, object, bool)
     columns = ("Record #", "Type", "Head/Site", "Test #", "Name / ID", "Result / Bin", "P/F")
 
     def __init__(self, parent: QObject) -> None:
@@ -242,7 +249,7 @@ class RecordTable(QAbstractTableModel):
         self._pages: OrderedDict[int, list[RecordRow]] = OrderedDict()
         self._pending: set[int] = set()
 
-    def reset_view(self, query: Query = Query()) -> None:
+    def reset_view(self, query: Query = Query(), *, keep_results: bool = False) -> None:
         self.beginResetModel()
         self.revision += 1
         self.query = query
@@ -250,7 +257,7 @@ class RecordTable(QAbstractTableModel):
         self._pages.clear()
         self._pending.clear()
         self.endResetModel()
-        self.filter_changed.emit(self.revision, query)
+        self.filter_changed.emit(self.revision, query, keep_results)
 
     def append_to(self, total: int) -> None:
         if total > self._rows:

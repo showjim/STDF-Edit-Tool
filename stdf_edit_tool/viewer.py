@@ -49,8 +49,10 @@ class SearchBar(QWidget):
             layout.addWidget(edit)
             return edit
 
-        self.text = box("Search fields or values (Ctrl+F)")
+        self.text = box("Search values (Ctrl+F)")
         self.text.setClearButtonEnabled(True)
+        self.include_names = QCheckBox("Include field names")
+        layout.addWidget(self.include_names)
         self.test = box("Test #", 100)
         self.head = box("Head", 55)
         self.site = box("Site", 55)
@@ -82,10 +84,12 @@ class SearchBar(QWidget):
             head=number(self.head, 255), site=number(self.site, 255),
             part_id=self.part.text().strip(), hard_bin=number(self.hard_bin, 65534),
             soft_bin=number(self.soft_bin, 65534), failures=self.failures.isChecked(),
+            include_names=self.include_names.isChecked() and bool(self.text.text().strip()),
         )
 
     def display(self, query: Query) -> None:
         self.text.setText(query.text)
+        self.include_names.setChecked(query.include_names)
         self.part.setText(query.part_id)
         self.failures.setChecked(query.failures)
         for edit, number in ((self.test, query.test), (self.head, query.head), (self.site, query.site),
@@ -432,9 +436,9 @@ class Viewer(QMainWindow):
         self._return_to = None
         self._change_view(Query(), 0)
 
-    def _change_view(self, query: Query, target: int) -> None:
+    def _change_view(self, query: Query, target: int, *, keep_results: bool = False) -> None:
         self._target_row = target
-        self.model.reset_view(query)
+        self.model.reset_view(query, keep_results=keep_results)
         self.types.setCurrentItem(self._items[query.kind])
         self.search.display(query)
         self.context_button.setText("Back to results" if self._return_to else "Show in file")
@@ -442,14 +446,14 @@ class Viewer(QMainWindow):
 
     def _show_in_file(self, row: int) -> None:
         self._return_to = (self.model.query, max(0, self.table.currentIndex().row()))
-        self._change_view(Query(), row)
+        self._change_view(Query(), row, keep_results=True)
 
     @Slot()
     def _toggle_context(self) -> None:
         if self._return_to:
             query, row = self._return_to
             self._return_to = None
-            self._change_view(query, row)
+            self._change_view(query, row, keep_results=True)
         elif self._selected:
             self._show_in_file(self._selected.number - 1)
 
