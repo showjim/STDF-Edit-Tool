@@ -25,7 +25,8 @@ the selected record in file order without losing the search.
 
 - **Ready:** The [Python index](../stdf_edit_tool/index.py) checks the first
   File Attributes Record (FAR) for STDF V4 and byte order. It scans headers
-  in batches and skips the bodies. Each index entry holds a 64-bit offset,
+  in batches and fingerprints the uncompressed stream without keeping the
+  bodies in memory. Each index entry holds a 64-bit offset,
   length, type and subtype. Above 8 MiB the index moves to a temporary file
   that closes with the index. It stores no measurement values.
 - **Incomplete files:** Unknown types keep their numeric type/subtype.
@@ -47,7 +48,7 @@ the selected record in file order without losing the search.
 | Ready | Inspect fields on demand | Demo record 12 has TEST_NUM 1000, head 1, site 0. Check missing versus zero, packed nibbles and scan array widths in [field tests](../tests/test_fields.py). |
 | Ready | Search and filter | On the demo, PTR plus **Failures only** returns 108 records. **Show in file** on the first match shows record 463. Check interleaved sites and **Back to results** in the [viewer tests](../tests/test_viewer.py). |
 | Ready | Gzip input | Compare record counts, offsets and payloads with the plain file. Check that cancelling decompression, a bad archive and closing the file release temporary data. |
-| Ready | Text edits and copy verification in Python | [Edit tests](../tests/test_edits.py) check exact bytes after multiple changes, missing optional fields, blocked records, cancellation and no overwrite. |
+| Ready | Text edits and copy verification in Python | [Edit tests](../tests/test_edits.py) also reject a writer that ignores edits and a source changed without changing its size or modification time. |
 | Ready | Confirm, undo and save in the window | Decline editing, then enable it. Stage a deletion, undo it, edit a DTR and cancel the review. Confirm no file exists until the reviewed change is saved. |
 | Built locally | Portable Windows app | With Python removed from PATH, the packaged executable opened all 59,890 demo records on Windows 11. A clean PC test without Python installed is still needed before distribution. |
 
@@ -59,10 +60,17 @@ and `DTR.TEXT_DAT`. Only DTR records can be added or deleted. Text is
 limited to 255 printable ASCII bytes per field. No audit record is added.
 Test results, limits, identifiers, bins and pass/fail flags stay protected.
 
-Changes use original record numbers. The backend checks the initial record
-sequence and the final MRR, then copies unchanged byte ranges directly.
-It reopens the new stream and compares every uncompressed byte with the
-expected output before making the copy available under its chosen name.
+The GUI and backend use the same record sequence checks. The worker keeps
+the reviewed edits and rejects a different plan at save time. It stages
+the file in a private local directory on the destination volume, reindexes
+it independently, checks record counts, insertions, deletions and edited
+fields, and compares all unchanged byte ranges. It also rereads the original
+and compares its content fingerprint with the one from indexing.
+
+Small indexes and search results stay in memory. When disk space is needed,
+the viewer checks the local temp directory and falls back to the Windows
+local app data temp directory. It rejects network paths and known sync
+folders. Use a non-synced local temp directory for private work.
 
 ## Performance checks
 

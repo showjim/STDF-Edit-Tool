@@ -6,7 +6,8 @@ import zlib
 from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
-from io import SEEK_CUR, SEEK_END
+from hashlib import sha256
+from io import SEEK_END
 from pathlib import Path
 from struct import Struct
 from tempfile import SpooledTemporaryFile, TemporaryFile, gettempdir
@@ -18,6 +19,8 @@ from .stdf_type_V4_2007_1 import TYPE
 _NAMES = {(spec["rec_typ"], spec["rec_sub"]): name for name, spec in TYPE.items()}
 _ENTRY = Struct("<QHBB")  # 64-bit file offset followed by the three header fields.
 _MEMORY_LIMIT = 8 * 1024 * 1024
+FILE_SUFFIXES = (".std", ".stdf", ".gz")
+FILE_FILTER = "STDF files (" + " ".join(f"*{suffix}" for suffix in FILE_SUFFIXES) + ")"
 
 
 def _name(rec_typ: int, rec_sub: int) -> str:
@@ -72,6 +75,7 @@ class RecordIndex:
         self._count = 0
         self._counts: Counter[tuple[int, int]] = Counter()
         self._original: tuple[Path, os.stat_result] | None = None
+        self._content = sha256()
 
     def __len__(self) -> int:
         return self._count
@@ -102,7 +106,11 @@ class RecordIndex:
             if end > self.file_size:
                 raise StdfFormatError(offset, "Truncated record body")
 
-            self._source.seek(length, SEEK_CUR)
+            body = self._source.read(length)
+            if len(body) != length:
+                raise StdfFormatError(offset, "Truncated record body")
+            self._content.update(raw)
+            self._content.update(body)
             self._entries.write(_ENTRY.pack(offset, length, rec_typ, rec_sub))
             self._counts[rec_typ, rec_sub] += 1
             self._count += 1
@@ -128,6 +136,21 @@ class RecordIndex:
             if (not os.path.samestat(before, now) or before.st_size != now.st_size
                     or before.st_mtime_ns != now.st_mtime_ns):
                 raise OSError("The original file changed. Reopen it before editing.")
+
+    def verify_source(self, progress: Callable[[int], None]) -> None:
+        """Reopen the original, not the possibly buffered handle used to browse it."""
+        self.check_source()
+        if self._original is None:
+            raise ValueError("Cannot verify a source that has no file path")
+        path, _ = self._original
+        digest = sha256()
+        with gzip.open(path, "rb") if path.suffix.lower() == ".gz" else path.open("rb") as stream:
+            while block := stream.read(1024 * 1024):
+                digest.update(block)
+                progress(len(block))
+        if digest.digest() != self._content.digest():
+            raise OSError("The original file changed. Reopen it before editing.")
+        self.check_source()
 
     def read_bytes(self, offset: int, size: int) -> bytes:
         self._source.seek(offset)
@@ -155,14 +178,30 @@ class RecordIndex:
         ]
 
 
-def local_temp_dir() -> Path:
-    directory = Path(gettempdir()).resolve()
-    cloud_roots = (os.getenv(key) for key in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer"))
-    if directory.drive.startswith("\\\\") or any(
-        root and directory.is_relative_to(Path(root).resolve()) for root in cloud_roots
-    ):
-        raise OSError("Choose a local temporary directory outside OneDrive for STDF processing")
-    return directory
+class _LocalTempDir(os.PathLike[str]):
+    """Spooled buffers resolve this path only if they need disk space."""
+
+    def __fspath__(self) -> str:
+        roots = [Path(value).resolve() for key in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
+                 if (value := os.getenv(key))]
+        candidates = [Path(gettempdir())]
+        if local := os.getenv("LOCALAPPDATA"):
+            candidates.append(Path(local) / "Temp")
+        for candidate in candidates:
+            if candidate.drive.startswith("\\\\"):
+                continue
+            directory = candidate.resolve()
+            if directory.drive.startswith("\\\\") or any(directory.is_relative_to(root) for root in roots):
+                continue
+            if any(part.casefold().startswith(("onedrive", "dropbox", "google drive", "icloud drive"))
+                   for part in directory.parts):
+                continue
+            if directory.is_dir():
+                return str(directory)
+        raise OSError("Choose a local temporary directory outside synced folders for STDF processing")
+
+
+LOCAL_TEMP = _LocalTempDir()
 
 
 def _unpack(source: IO[bytes], target: IO[bytes], progress: Callable[[int, int], None] | None) -> None:
@@ -188,17 +227,16 @@ def open_index(
 ) -> Generator[RecordIndex, None, None]:
     """Open an index. Offsets always refer to the uncompressed stream."""
     path = Path(path)
-    if path.suffix.lower() not in (".std", ".stdf", ".gz"):
+    if path.suffix.lower() not in FILE_SUFFIXES:
         raise ValueError("Expected a .std, .stdf or gzip-compressed STDF file")
-    directory = local_temp_dir()
     with ExitStack() as stack:
         source: IO[bytes] = stack.enter_context(path.open("rb"))
         original = (path.absolute(), os.fstat(source.fileno()))
         if path.suffix.lower() == ".gz":
-            unpacked = stack.enter_context(TemporaryFile(mode="w+b", dir=directory))
+            unpacked = stack.enter_context(TemporaryFile(mode="w+b", dir=LOCAL_TEMP))
             _unpack(source, unpacked, on_decompress)
             source = unpacked
-        entries = stack.enter_context(SpooledTemporaryFile(max_size=_MEMORY_LIMIT, dir=directory))
+        entries = stack.enter_context(SpooledTemporaryFile(max_size=_MEMORY_LIMIT, dir=LOCAL_TEMP))
         index = RecordIndex(source, entries)
         index._original = original
         yield index

@@ -1,9 +1,11 @@
 import gzip
+import os
 import unittest
 from concurrent.futures import CancelledError
 from pathlib import Path
 from struct import pack
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from stdf_edit_tool.edits import Change, prepare, save_copy
 from stdf_edit_tool.fields import decode_fields
@@ -95,3 +97,38 @@ class EditTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "original file changed"):
                 save_copy(index, [Change(4, "delete")], self.target)
         self.assertFalse(self.target.exists())
+
+    def test_same_size_source_change_cannot_change_a_reviewed_deletion(self):
+        changes = [Change(4, "delete")]
+        before = self.path.stat()
+        with open_index(self.path) as index:
+            index.scan()
+            prepare(index, changes)
+            self.path.write_bytes(SOURCE.replace(b"old", b"new"))
+            os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            with self.assertRaisesRegex(OSError, "original file changed"):
+                save_copy(index, changes, self.target)
+        self.assertFalse(self.target.exists())
+
+    def test_verification_rejects_a_writer_that_ignored_the_plan(self):
+        for change in (Change(4, "delete"), Change(4, "insert", "note"),
+                       Change(4, "edit", "new", "TEXT_DAT")):
+            with self.subTest(action=change.action), open_index(self.path) as index:
+                index.scan()
+                target = self.target.with_stem(change.action)
+                with patch("stdf_edit_tool.edits._chunks", side_effect=lambda *_: iter([SOURCE])):
+                    with self.assertRaisesRegex(OSError, "verification"):
+                        save_copy(index, [change], target)
+                self.assertFalse(target.exists())
+
+    def test_save_does_not_stage_unverified_files_beside_the_destination(self):
+        self.target.parent.joinpath("output").mkdir()
+        target = self.target.parent / "output" / "edited.std"
+
+        def check_staging(percent: int) -> None:
+            self.assertEqual(list(target.parent.iterdir()), [])
+
+        with open_index(self.path) as index:
+            index.scan()
+            save_copy(index, [Change(4, "delete")], target, check_staging)
+        self.assertTrue(target.exists())

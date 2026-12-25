@@ -1,4 +1,5 @@
 import gzip
+import os
 import unittest
 from concurrent.futures import CancelledError
 from pathlib import Path
@@ -81,6 +82,15 @@ class RecordIndexTests(unittest.TestCase):
                 self.assertEqual(compressed.record(12), plain.record(12))
                 self.assertEqual(compressed.payload(compressed.record(12)), plain.payload(plain.record(12)))
             self.assertEqual(list(Path(folder).iterdir()), [path])
+
+    def test_in_memory_index_does_not_require_a_safe_disk_location(self):
+        with TemporaryDirectory() as folder, patch("tempfile.tempdir", folder), patch.dict(
+            os.environ, {"OneDrive": folder, "LOCALAPPDATA": folder},
+        ):
+            with open_index(DEMO) as index:
+                index.scan()
+                self.assertEqual(len(index), 59_890)
+            self.assertEqual(list(Path(folder).iterdir()), [])
 
     def test_cancelled_or_corrupt_gzip_leaves_no_temporary_data(self):
         def interrupt(read: int, size: int) -> None:

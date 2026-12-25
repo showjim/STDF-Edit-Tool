@@ -8,11 +8,11 @@ from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 from typing import Literal
 
 from .fields import Field, decode_fields
-from .index import RecordHeader, RecordIndex
+from .index import FILE_SUFFIXES, LOCAL_TEMP, RecordHeader, RecordIndex, open_index
 from .stdf_type_V4_2007_1 import TYPE
 
 
@@ -40,7 +40,7 @@ class Patch:
     review: tuple[str, ...]
 
 
-def _text(text: str) -> bytes:
+def _encode_text(text: str) -> bytes:
     if not text.isascii() or not all(c.isprintable() for c in text):
         raise ValueError("Use printable ASCII text for STDF descriptions")
     data = text.encode("ascii")
@@ -49,7 +49,8 @@ def _text(text: str) -> bytes:
     return bytes([len(data)]) + data
 
 
-def _initial_sequence(index: RecordIndex) -> int:
+def initial_sequence_end(index: RecordIndex) -> int:
+    """Check edit eligibility and return the last protected header position."""
     counts = index.counts
     if not index.complete or any(counts.get(kind) != 1 for kind in ("FAR", "MIR", "MRR")):
         raise ValueError("Editing requires a complete scan with one FAR, MIR and MRR")
@@ -102,7 +103,7 @@ def _replace_text(
             if field.value == value:
                 raise ValueError(f"{field.name} is unchanged. Use Undo to remove a pending edit.")
             end = start if field.value is None else start + 1 + raw[start]
-            body[start:end] = _text(value)
+            body[start:end] = _encode_text(value)
             old = "not stored" if field.value is None else repr(field.value)
             review.append(f"#{header.number} {header.name}.{field.name}: {old} -> {value!r}")
         elif field.value is None:
@@ -122,7 +123,7 @@ def prepare(index: RecordIndex, changes: list[Change]) -> list[Patch]:
     if not changes:
         return []
     index.check_source()
-    initial_end = _initial_sequence(index)
+    initial_end = initial_sequence_end(index)
     grouped: dict[int, list[Change]] = defaultdict(list)
     for change in changes:
         if not 1 <= change.number <= len(index):
@@ -157,7 +158,7 @@ def prepare(index: RecordIndex, changes: list[Change]) -> list[Patch]:
                 if not change.text:
                     raise ValueError("Enter some text for the new DTR")
                 spec = TYPE["DTR"]
-                additions.extend(index.encode_record(spec["rec_typ"], spec["rec_sub"], _text(change.text)))
+                additions.extend(index.encode_record(spec["rec_typ"], spec["rec_sub"], _encode_text(change.text)))
                 review.append(f"After #{number} add DTR: {change.text!r}")
             else:
                 raise ValueError(f"Unknown edit action: {change.action}")
@@ -186,9 +187,90 @@ def _unchanged(index: RecordIndex, position: int, end: int) -> Iterator[bytes]:
         position += len(block)
 
 
+def _verify_fields(index: RecordIndex, old: RecordHeader, saved: RecordIndex, new: RecordHeader,
+                   updates: dict[str, str]) -> None:
+    original = index.payload(old)
+    written = saved.payload(new)
+    if not updates:
+        if original != written:
+            raise OSError(f"Copy verification failed at unchanged record #{old.number}")
+        return
+    before = decode_fields(old.name, original, index.cpu_type)
+    after = decode_fields(new.name, written, saved.cpu_type)
+    if [f.name for f in before] != [f.name for f in after]:
+        raise OSError(f"Copy verification failed: unexpected fields in record #{old.number}")
+    for i, (src, dst) in enumerate(zip(before, after)):
+        if src.name in updates:
+            if dst.value != updates[src.name]:
+                raise OSError(f"Copy verification failed for #{old.number} {src.name}")
+        else:
+            src_end = before[i + 1].offset if i + 1 < len(before) else len(original)
+            dst_end = after[i + 1].offset if i + 1 < len(after) else len(written)
+            expected = original[src.offset:src_end]
+            if src.value is None and dst.value is not None:
+                expected = _missing(src, index.cpu_type)
+            if written[dst.offset:dst_end] != expected:
+                raise OSError(f"Copy verification failed: #{old.number} {src.name} changed")
+
+
+def _verify_copy(index: RecordIndex, changes: list[Change], path: Path, progress: Callable[[int], None]) -> None:
+    """Check the saved record stream against the requested operations, not the writer's patches."""
+    grouped: dict[int, list[Change]] = defaultdict(list)
+    for change in changes:
+        grouped[change.number].append(change)
+    delta = sum((c.action == "insert") - (c.action == "delete") for c in changes)
+    with open_index(path, on_decompress=lambda *_: progress(50)) as saved:
+        while not saved.complete:
+            saved.scan(4096)
+            progress(50 + saved.indexed_bytes * 20 // saved.file_size)
+        expected_counts = index.counts
+        expected_counts["DTR"] = expected_counts.get("DTR", 0) + delta
+        if not expected_counts["DTR"]:
+            del expected_counts["DTR"]
+        if len(saved) != len(index) + delta or saved.counts != expected_counts:
+            raise OSError("Copy verification failed: unexpected record counts")
+
+        source_pos = output_pos = shift = 0
+
+        def compare_until(end: int) -> None:
+            nonlocal source_pos, output_pos
+            while source_pos < end:
+                size = min(1024 * 1024, end - source_pos)
+                if index.read_bytes(source_pos, size) != saved.read_bytes(output_pos, size):
+                    raise OSError(f"Copy verification failed near original byte {source_pos}")
+                source_pos += size
+                output_pos += size
+                progress(70 + source_pos * 20 // index.file_size)
+
+        for number, actions in sorted(grouped.items()):
+            old = index.record(number)
+            compare_until(old.offset)
+            source_pos = old.offset + 4 + old.rec_len
+            if any(c.action == "delete" for c in actions):
+                shift -= 1
+            else:
+                new = saved.record(number + shift)
+                if new.offset != output_pos or new.name != old.name:
+                    raise OSError(f"Copy verification failed at record #{number}")
+                updates = {c.field: c.text for c in actions if c.action == "edit"}
+                _verify_fields(index, old, saved, new, updates)
+                output_pos += 4 + new.rec_len
+            for change in actions:
+                if change.action == "insert":
+                    shift += 1
+                    added = saved.record(number + shift)
+                    if (added.offset != output_pos or added.name != "DTR"
+                            or saved.payload(added) != _encode_text(change.text)):
+                        raise OSError(f"Copy verification failed for DTR after #{number}")
+                    output_pos += 4 + added.rec_len
+        compare_until(index.file_size)
+        if output_pos != saved.file_size:
+            raise OSError("Copy verification failed: unexpected file length")
+
+
 def save_copy(
     index: RecordIndex, changes: list[Change], target: Path,
-    progress: Callable[[int], None] | None = None,
+    progress: Callable[[int], None] | None = None, *, reviewed: tuple[Patch, ...] | None = None,
 ) -> None:
     """Publish a new file only after reopening and checking every byte."""
     if not changes:
@@ -196,40 +278,45 @@ def save_copy(
     if target.exists():
         raise FileExistsError("Choose a new filename. Existing files cannot be overwritten.")
     suffix = target.suffix.lower()
-    if suffix not in (".std", ".stdf", ".gz"):
+    if suffix not in FILE_SUFFIXES:
         raise ValueError("Use a .std, .stdf or .gz filename")
     patches = prepare(index, changes)
+    if reviewed is not None and tuple(patches) != reviewed:
+        raise OSError("The original file changed after review. Reopen it before editing.")
     size = index.file_size + sum(len(p.replacement) - 4 - p.header.rec_len for p in patches)
-    temp = NamedTemporaryFile(dir=target.parent, prefix=".stdf-", delete=False)
-    path = Path(temp.name)
-    try:
+
+    def report(percent: int) -> None:
+        if progress:
+            progress(percent)
+
+    with TemporaryDirectory(dir=LOCAL_TEMP, prefix="stdf-copy-") as folder:
+        path = Path(folder) / ("verified" + suffix)
+        if target.parent.stat().st_dev != path.parent.stat().st_dev:
+            raise OSError("Save to the same local drive as the temporary folder, then move the verified copy.")
         done = 0
-        with temp, (
+        with path.open("xb") as temp, (
             gzip.GzipFile(filename="", fileobj=temp, mode="wb", mtime=0)
             if suffix == ".gz" else nullcontext(temp)
         ) as stream:
             for block in _chunks(index, patches):
                 stream.write(block)
                 done += len(block)
-                if progress:
-                    progress(done * 50 // size)
+                report(done * 50 // size)
 
-        with gzip.open(path, "rb") if suffix == ".gz" else path.open("rb") as saved:
-            for block in _chunks(index, patches):
-                if saved.read(len(block)) != block:
-                    raise OSError("Saved data did not match the reviewed changes")
-                done += len(block)
-                if progress:
-                    progress(done * 50 // size)
-            if saved.read(1):
-                raise OSError("Unexpected bytes at the end of the saved file")
-        index.check_source()
+        _verify_copy(index, changes, path, report)
+        checked = 0
+
+        def check_progress(length: int) -> None:
+            nonlocal checked
+            checked += length
+            report(90 + checked * 10 // index.file_size)
+
+        try:
+            index.verify_source(check_progress)
+        except (EOFError, zlib.error) as exc:
+            raise OSError("The original compressed file changed. Reopen it before editing.") from exc
         # Neither operation will replace a file created since the initial check.
         if os.name == "nt":
             path.rename(target)
         else:
             os.link(path, target)
-    except (EOFError, zlib.error) as exc:
-        raise OSError(f"Could not verify the compressed copy: {exc}") from exc
-    finally:
-        path.unlink(missing_ok=True)

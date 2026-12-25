@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from . import __version__
 from .editor import EditBar
 from .fields import Field
-from .index import RecordHeader
+from .index import FILE_FILTER, RecordHeader
 from .model import FileWorker, Progress, RecordTable
 from .search import Query
 
@@ -248,7 +248,7 @@ class Viewer(QMainWindow):
 
     @Slot()
     def _choose_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Open STDF", "", "STDF files (*.std *.stdf *.gz)")
+        path, _ = QFileDialog.getOpenFileName(self, "Open STDF", "", FILE_FILTER)
         if path:
             self.open_path(Path(path))
 
@@ -340,11 +340,7 @@ class Viewer(QMainWindow):
         self._set_busy(update.filtering or not (update.complete or update.cancelled or update.error))
         self.progress.setValue(update.percent)
         self._set_navigation(update.scanned > 0)
-        self.editor.set_available(
-            update.complete and not update.filtering
-            and all(update.counts.get(name) == 1 for name in ("FAR", "MIR", "MRR"))
-            and update.counts.get("PCR", 0) > 0
-        )
+        self.editor.set_available(update.complete and not update.filtering, update.edit_issue)
         for name, count in {"": update.scanned, **update.counts}.items():
             if name not in self._items:
                 item = QTreeWidgetItem([name or "All"])

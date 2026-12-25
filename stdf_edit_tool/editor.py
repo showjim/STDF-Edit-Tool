@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from .edits import EDITABLE, Change
 from .fields import Field
-from .index import RecordHeader
+from .index import FILE_FILTER, RecordHeader
 from .model import FileWorker
 
 
@@ -23,7 +23,6 @@ class EditBar(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.mode = QPushButton("Enable editing...")
-        self.mode.setToolTip("Text editing requires a complete file with FAR, MIR, PCR and MRR records.")
         self.mode.clicked.connect(self._toggle)
         self.field = QComboBox()
         self.field.setAccessibleName("Editable text field")
@@ -73,8 +72,9 @@ class EditBar(QWidget):
         self.mode.setText("Read only - Enable editing...")
         self._refresh()
 
-    def set_available(self, available: bool) -> None:
-        self._available = available
+    def set_available(self, available: bool, reason: str = "") -> None:
+        self._available = available and not reason
+        self.mode.setToolTip(reason or "Text editing requires a complete file with FAR, MIR, PCR and MRR records.")
         self._refresh()
 
     def select(self, header: RecordHeader | None, fields: list[Field]) -> None:
@@ -206,7 +206,7 @@ class EditBar(QWidget):
             suffix = self._path.with_suffix("").suffix + suffix
         name = self._path.name.removesuffix(suffix) + "_edited" + suffix
         target, _ = QFileDialog.getSaveFileName(
-            self, "Save new copy", str(self._path.with_name(name)), "STDF files (*.std *.stdf *.gz)",
+            self, "Save new copy", str(self._path.with_name(name)), FILE_FILTER,
             options=QFileDialog.Option.DontConfirmOverwrite,
         )
         if target:

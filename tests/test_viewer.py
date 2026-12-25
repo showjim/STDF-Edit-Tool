@@ -144,7 +144,10 @@ class ViewerTests(unittest.TestCase):
     def test_confirm_stage_undo_and_review_before_saving(self):
         view = self.viewer
         bar = view.editor
-        view.open_path(DEMO.with_name("a595.stdf"))
+        original = DEMO.with_name("a595.stdf").read_bytes()
+        source = self.path.with_name("source.std")
+        source.write_bytes(original)
+        view.open_path(source)
         self.wait_for(bar.mode.isEnabled)
         self.assertTrue(bar.isHidden())
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
@@ -180,4 +183,49 @@ class ViewerTests(unittest.TestCase):
         with open_index(self.path) as index:
             index.scan()
             self.assertEqual(len(index), 40_651)
-            self.assertEqual(index.payload(index.record(143)), b"\x08New note")
+            changed = index.record(143)
+            self.assertEqual(index.payload(changed), b"\x08New note")
+        self.assertEqual(source.read_bytes(), original)
+        with open_index(source) as index:
+            index.scan(143)
+            old = index.record(143)
+        saved = self.path.read_bytes()
+        self.assertEqual(saved[:changed.offset], original[:old.offset])
+        self.assertEqual(saved[changed.offset + 4 + changed.rec_len:], original[old.offset + 4 + old.rec_len:])
+
+    def test_review_cannot_be_used_after_dtr_content_changes(self):
+        def record(typ, sub, data):
+            return pack("<HBB", len(data), typ, sub) + data
+
+        self.path.write_bytes(
+            FAR + record(1, 10, bytes(15) + b"\x01L\x01P\x01N\x01T\x01J")
+            + record(50, 30, b"\x01A") + record(50, 30, b"\x01B")
+            + record(1, 30, bytes(6)) + record(1, 20, bytes(4))
+        )
+        target = self.path.with_name("copy.std")
+        view, bar = self.viewer, self.viewer.editor
+        view.open_path(self.path)
+        self.wait_for(bar.mode.isEnabled)
+        with (
+            patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+            patch.object(QMessageBox, "warning") as warning,
+            patch.object(QMessageBox, "information") as success,
+            patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")),
+            patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Accepted),
+        ):
+            bar.mode.click()
+            view.jump.setText("3")
+            view.go.click()
+            self.wait_for(bar.delete.isEnabled)
+            bar.delete.click()
+            self.wait_for(bar.review.isEnabled)
+            before = self.path.stat()
+            data = self.path.read_bytes()
+            self.path.write_bytes(data.replace(b"\x01A", b"\x01B", 1))
+            os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            bar.review.click()
+            self.wait_for(lambda: success.called or warning.called)
+            bar.mode.click()
+            success.assert_not_called()
+            warning.assert_called_once()
+            self.assertFalse(target.exists())

@@ -13,9 +13,9 @@ from time import monotonic
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, QThread, Qt, QTimer, Signal, Slot
 
-from .edits import Change, prepare, save_copy
+from .edits import Change, Patch, initial_sequence_end, prepare, save_copy
 from .fields import Field, FieldError, RecordRow, decode_fields
-from .index import RecordHeader, StdfFormatError, local_temp_dir, open_index
+from .index import LOCAL_TEMP, RecordHeader, StdfFormatError, open_index
 from .search import Query, Search
 
 
@@ -36,6 +36,7 @@ class Progress:
     search_cancelled: bool
     skipped: int
     error: str
+    edit_issue: str
 
 
 class FileWorker(QObject):
@@ -57,6 +58,8 @@ class FileWorker(QObject):
         self._timer.timeout.connect(self._advance)
         self._cancelled = False
         self._error = ""
+        self._edit_issue: str | None = None
+        self._reviewed_patches: tuple[Patch, ...] = ()
         self._revision = revision
         self._search: Search | None = None
         self._search_cancelled = False
@@ -68,7 +71,7 @@ class FileWorker(QObject):
         try:
             self._index = self._resources.enter_context(open_index(self.path, on_decompress=self._unpacking))
             self._matches = self._resources.enter_context(
-                SpooledTemporaryFile(max_size=4 * 1024 * 1024, dir=local_temp_dir())
+                SpooledTemporaryFile(max_size=4 * 1024 * 1024, dir=LOCAL_TEMP)
             )
         except CancelledError:
             self.stopped.emit("Opening cancelled. No records indexed.")
@@ -131,6 +134,13 @@ class FileWorker(QObject):
                     self._error = str(exc)
 
             final = index.complete or self._cancelled or bool(self._error)
+            if index.complete and self._edit_issue is None:
+                try:
+                    initial_sequence_end(index)
+                except ValueError as exc:
+                    self._edit_issue = str(exc)
+                else:
+                    self._edit_issue = ""
             if search and not self._search_cancelled and search.examined < len(index):
                 numbers = search.advance(index, final)
                 self._matches.seek(0, SEEK_END)
@@ -154,7 +164,7 @@ class FileWorker(QObject):
                 self._revision, index.counts, len(index),
                 self._matched if search else len(index), percent,
                 index.complete, self._cancelled, filtering, self._search_cancelled,
-                search.skipped if search else 0, self._error,
+                search.skipped if search else 0, self._error, self._edit_issue or "",
             ))
 
     @Slot(int, int, int)
@@ -207,6 +217,7 @@ class FileWorker(QObject):
         except (ValueError, OSError) as exc:
             self.edit_error.emit(str(exc))
             return
+        self._reviewed_patches = tuple(patches)
         self.reviewed.emit(changes, [message for patch in patches for message in patch.review])
 
     @Slot(object, object, object)
@@ -217,12 +228,13 @@ class FileWorker(QObject):
             self.saving.emit(percent)
 
         try:
-            save_copy(self._index, changes, target, progress)
+            save_copy(self._index, changes, target, progress, reviewed=self._reviewed_patches)
         except CancelledError:
             self.edit_error.emit("Save cancelled. The changes are still pending.")
         except (ValueError, OSError) as exc:
             self.edit_error.emit(str(exc))
         else:
+            self._reviewed_patches = ()
             self.saved.emit(target)
 
 

@@ -87,8 +87,13 @@ action. Click **Review and save copy** to check the changes by record number.
 ![Review showing the original and revised DTR text, a new note and the Save new copy button.](img/review-changes.png)
 
 Choose **Save new copy** and enter a new filename. Use `.gz` for compressed
-output. The viewer reopens the copy and checks its contents before making
-it available. It never overwrites an existing file.
+output. The viewer checks the original content, reopens the copy and verifies
+record counts, changed fields and unchanged bytes. It never overwrites an
+existing file. If the original changed, reopen it and review the edits again.
+
+The copy is verified in local temporary storage, not beside the destination.
+Choose a destination on the same drive as that storage. To use another
+drive, move the verified copy afterward.
 
 **Protected:** Measurements, limits, identifiers, bins and pass/fail results
 cannot be edited. The viewer does not add an audit record automatically.
