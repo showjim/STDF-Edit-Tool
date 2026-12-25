@@ -4,7 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from struct import pack
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import monotonic, sleep
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt
@@ -39,7 +39,9 @@ class ViewerTests(unittest.TestCase):
         while not condition():
             if monotonic() >= deadline:
                 self.fail(f"Timed out: {self.viewer.status.text()} | {self.viewer.title.text()}")
-            QTest.qWait(10)
+            QApplication.processEvents()
+            # QTest.qWait can hold the GIL and starve the Python file worker.
+            sleep(0.01)
 
     def test_window_title_keeps_the_version_after_opening_a_file(self):
         title = f"STDF Viewer v{__version__}"

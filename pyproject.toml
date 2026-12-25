@@ -7,7 +7,7 @@ name = "stdf-edit-tool"
 dynamic = ["version"]
 description = "An offline desktop viewer and text editor for STDF V4 and V4-2007.1 test records"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["PySide6-Essentials>=6.9,<7"]
 
 [project.optional-dependencies]

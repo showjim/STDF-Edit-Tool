@@ -18,7 +18,7 @@ failed on site 2 (record 13). The screenshots use synthetic data.*
 `STDF-Edit-Tool.exe`. Keep the `_internal` folder beside the executable.
 You do not need a separate Python installation.
 
-**Have the source code?** With Python 3.10 or newer, open PowerShell in
+**Have the source code?** With Python 3.11 or newer, open PowerShell in
 the project folder and run:
 
 ```powershell
