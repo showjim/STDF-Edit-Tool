@@ -71,6 +71,7 @@ class RecordIndex:
         self.indexed_bytes = 0
         self._count = 0
         self._counts: Counter[tuple[int, int]] = Counter()
+        self._original: tuple[Path, os.stat_result] | None = None
 
     def __len__(self) -> int:
         return self._count
@@ -119,6 +120,26 @@ class RecordIndex:
                 or self._header.unpack_from(raw) != (header.rec_len, header.rec_typ, header.rec_sub)):
             raise StdfFormatError(header.offset, "Record changed after indexing")
         return raw[self._header.size:]
+
+    def check_source(self) -> None:
+        if self._original is not None:
+            path, before = self._original
+            now = path.stat()
+            if (not os.path.samestat(before, now) or before.st_size != now.st_size
+                    or before.st_mtime_ns != now.st_mtime_ns):
+                raise OSError("The original file changed. Reopen it before editing.")
+
+    def read_bytes(self, offset: int, size: int) -> bytes:
+        self._source.seek(offset)
+        data = self._source.read(size)
+        if len(data) != size:
+            raise OSError(f"Could not read {size} bytes at offset {offset}")
+        return data
+
+    def encode_record(self, rec_typ: int, rec_sub: int, payload: bytes) -> bytes:
+        if len(payload) > 65535:
+            raise ValueError("The edited record would exceed 65,535 bytes of data")
+        return self._header.pack(len(payload), rec_typ, rec_sub) + payload
 
     def headers(self, first: int, count: int) -> list[RecordHeader]:
         """Read a contiguous page of indexed headers in one operation."""
@@ -172,9 +193,12 @@ def open_index(
     directory = local_temp_dir()
     with ExitStack() as stack:
         source: IO[bytes] = stack.enter_context(path.open("rb"))
+        original = (path.absolute(), os.fstat(source.fileno()))
         if path.suffix.lower() == ".gz":
             unpacked = stack.enter_context(TemporaryFile(mode="w+b", dir=directory))
             _unpack(source, unpacked, on_decompress)
             source = unpacked
         entries = stack.enter_context(SpooledTemporaryFile(max_size=_MEMORY_LIMIT, dir=directory))
-        yield RecordIndex(source, entries)
+        index = RecordIndex(source, entries)
+        index._original = original
+        yield index

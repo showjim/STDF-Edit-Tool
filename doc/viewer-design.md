@@ -47,9 +47,22 @@ the selected record in file order without losing the search.
 | Ready | Inspect fields on demand | Demo record 12 has TEST_NUM 1000, head 1, site 0. Check missing versus zero, packed nibbles and scan array widths in [field tests](../tests/test_fields.py). |
 | Ready | Search and filter | On the demo, PTR plus **Failures only** returns 108 records. **Show in file** on the first match shows record 463. Check interleaved sites and **Back to results** in the [viewer tests](../tests/test_viewer.py). |
 | Ready | Gzip input | Compare record counts, offsets and payloads with the plain file. Check that cancelling decompression, a bad archive and closing the file release temporary data. |
-| Next | Edit fields, add or delete records | Confirm entry into edit mode. Undo each operation. Block changes that would leave inconsistent records and explain the conflict. |
-| Planned | Save a verified copy | Review all changes, save to a new file and reopen it. Check intended edits, compare unchanged records byte for byte, including unknown types, and verify the original is untouched. |
+| Ready | Text edits and copy verification in Python | [Edit tests](../tests/test_edits.py) check exact bytes after multiple changes, missing optional fields, blocked records, cancellation and no overwrite. |
+| Next | Confirm, undo and save in the window | Confirm entry into edit mode, stage changes and undo. Review all changes before saving. Reopen the copy and check the original is untouched. |
 | Planned | Portable Windows app | Open a file offline on a machine without Python, tester software or administrator rights. |
+
+## Editing scope
+
+The [edit backend](../stdf_edit_tool/edits.py) allows `MIR.USER_TXT`,
+`MRR` and `WRR` descriptions (`USR_DESC`, `EXC_DESC`), `PRR.PART_TXT`
+and `DTR.TEXT_DAT`. Only DTR records can be added or deleted. Text is
+limited to 255 printable ASCII bytes per field. No audit record is added.
+Test results, limits, identifiers, bins and pass/fail flags stay protected.
+
+Changes use original record numbers. The backend checks the initial record
+sequence and the final MRR, then copies unchanged byte ranges directly.
+It reopens the new stream and compares every uncompressed byte with the
+expected output before making the copy available under its chosen name.
 
 ## Performance checks
 

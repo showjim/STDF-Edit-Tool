@@ -56,6 +56,7 @@ class Field(NamedTuple):
     name: str
     code: str
     value: Value
+    offset: int = 0
 
     @property
     def data_type(self) -> str:
@@ -135,12 +136,13 @@ def decode_fields(name: str, raw: bytes, cpu_type: int) -> list[Field]:
     if name == "GDR":
         count = cursor.unsigned(2)
         fields.append(Field("FLD_CNT", "U2", count))
-        fields.append(Field("GEN_DATA", "Vn", cursor.generic(count)))
+        fields.append(Field("GEN_DATA", "Vn", cursor.generic(count), 2))
     else:
         for key, code in TYPE[name]["body"]:
             # V4-2007.1 lists no padding field between PAT_LBL and FILE_UID.
             if name == "PSR" and key == "Dummy1":
                 continue
+            offset = cursor.pos
             value: Value = None
             if cursor.pos < len(raw):
                 try:
@@ -159,9 +161,9 @@ def decode_fields(name: str, raw: bytes, cpu_type: int) -> list[Field]:
                             integers[key] = value
                 except FieldError as exc:
                     raise FieldError(f"{name}.{key}: {exc}") from exc
-            fields.append(Field(key, code, value))
+            fields.append(Field(key, code, value, offset))
     if cursor.pos < len(raw):
-        fields.append(Field("EXTRA_BYTES", "raw", raw[cursor.pos:]))
+        fields.append(Field("EXTRA_BYTES", "raw", raw[cursor.pos:], cursor.pos))
     return fields
 
 
