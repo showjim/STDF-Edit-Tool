@@ -1,8 +1,10 @@
 # STDF Edit Tool
 
 Keep this a lightweight, offline tool for ATE test engineers to browse, search,
-count and safely edit STDF records. Use plain English and keep STDF record and
-field names exact.
+count and safely edit STDF records.
+
+Use clear, concise English in conversations and documentation. Keep STDF
+record and field names exact.
 
 ## Work in small steps
 
