@@ -102,11 +102,6 @@ cannot be edited. The viewer does not add an audit record automatically.
 | **Unknown type** (for example `201/7`) | Select the record to inspect its raw bytes. Unknown records are preserved when saving. |
 | **Decompressing STDF** | A local temporary file is being prepared. Cancel to discard it. Otherwise it is removed when you close or switch files. Offsets refer to uncompressed data. |
 
-## Need split or merge?
-
-These actions are still in the [original PyQt5 app](STDF_Edit_Tool_GUI.py).
-See its [toolbar guide](img/Screenshot_Tool_Structure.png) for the controls.
-
 <details>
 <summary>For developers: install, test and read the index from Python</summary>
 

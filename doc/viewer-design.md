@@ -77,8 +77,7 @@ for 2.25 GiB. Peak process working set reached 90.5 MiB. These measurements
 cover opening, indexing and jumping to the last record, not full field
 searches or production files.
 
-Measurement statistics can come later. Split and merge remain in the
-existing app for now.
+Measurement statistics can come later.
 
 ## Local builds
 
