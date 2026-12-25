@@ -99,3 +99,18 @@ The wheel and source archive go into `dist`. Zip the whole
 `dist\STDF-Edit-Tool` directory for a portable Windows test. Check archive
 contents for test data and local files before sharing. These commands do
 not publish anything.
+
+## GitHub Actions
+
+- **[Pull request tests](../.github/workflows/test.yml)** run only on PRs.
+  `requires-python = ">=3.11"` sets the minimum. With 3.15 as the latest
+  stable Python, the Windows jobs test **3.11, 3.12, 3.13, 3.14 and 3.15**.
+  Each job installs the package and runs the Qt and backend tests.
+  New stable versions are included automatically if the package allows them.
+- **[Windows release](../.github/workflows/release.yml)** runs separately
+  on uppercase version tags such as `V1.2.3`. Git tags do not identify a
+  branch, so the workflow checks that the tagged commit is in `master`'s
+  history. Otherwise it skips the build and publication. The build uses
+  Python 3.14 x64 and attaches `STDF-Edit-Tool-V1.2.3-win64.zip` to the
+  matching GitHub release, creating it if needed. Reruns replace the same
+  ZIP. No tests run on tag pushes, and neither workflow uploads to PyPI.
