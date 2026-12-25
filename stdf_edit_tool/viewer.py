@@ -177,6 +177,9 @@ class Viewer(QMainWindow):
         self.title = _label("Record details")
         self.title.setStyleSheet("font-size: 15px; font-weight: 600")
         self.offset = _label("Select a record")
+        self.unit_note = _label("")
+        self.unit_note.setWordWrap(True)
+        self.unit_note.hide()
         self.context_button = QPushButton("Show in file")
         self.context_button.clicked.connect(self._toggle_context)
         self.fields = QTableWidget(0, 3)
@@ -195,6 +198,7 @@ class Viewer(QMainWindow):
         self.field_error.hide()
         details.addWidget(self.title)
         details.addWidget(self.offset)
+        details.addWidget(self.unit_note)
         details.addWidget(self.field_error)
         details.addWidget(self.fields)
         details.addWidget(self.value)
@@ -460,12 +464,17 @@ class Viewer(QMainWindow):
         self.editor.select(None, [])
         self.value.clear()
         self.field_error.hide()
+        self.unit_note.hide()
         if header is None:
             self.title.setText("Record details")
             self.offset.setText("Select a record")
             return
         self.title.setText(f"{header.name}   #{header.number:,}")
         self.offset.setText(f"Byte offset: {header.offset:,}")
+        if row and row.inherited_unit:
+            unit, number = row.inherited_unit
+            self.unit_note.setText(f"Unit: {unit} (inherited from {header.name} #{number:,})")
+            self.unit_note.show()
         self.request_fields.emit(header)
 
     @Slot(int, object, str)

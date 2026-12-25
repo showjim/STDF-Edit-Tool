@@ -3,7 +3,7 @@
 from collections import deque
 from dataclasses import dataclass
 
-from .fields import Field, FieldError, Value, decode_fields, test_prefix, verdict
+from .fields import Field, FieldError, Value, read_fields, test_prefix, verdict
 from .index import RecordHeader, RecordIndex
 
 
@@ -55,7 +55,7 @@ class Search:
 
     def _fields(self, index: RecordIndex, header: RecordHeader) -> list[Field] | None:
         try:
-            return decode_fields(header.name, index.payload(header), index.cpu_type)
+            return read_fields(index, header)
         except FieldError:
             self.skipped += 1
             return None

@@ -86,14 +86,8 @@ action. Click **Review and save copy** to check the changes by record number.
 
 ![Review showing the original and revised DTR text, a new note and the Save new copy button.](img/review-changes.png)
 
-Choose **Save new copy** and enter a new filename. Use `.gz` for compressed
-output. The viewer checks the original content, reopens the copy and verifies
-record counts, changed fields and unchanged bytes. It never overwrites an
-existing file. If the original changed, reopen it and review the edits again.
-
-The copy is verified in local temporary storage, not beside the destination.
-Choose a destination on the same drive as that storage. To use another
-drive, move the verified copy afterward.
+Choose **Save new copy** and enter a new filename (`.gz` for compression).
+The viewer verifies the copy and never overwrites an existing file.
 
 **Protected:** Measurements, limits, identifiers, bins and pass/fail results
 cannot be edited. The viewer does not add an audit record automatically.
@@ -102,7 +96,7 @@ cannot be edited. The viewer does not add an audit record automatically.
 
 | Message | What to do |
 | --- | --- |
-| **Not stored** | The field is absent, not zero. The viewer shows stored fields rather than filling in defaults from earlier records. |
+| **Not stored** | The field is absent, not zero. For inherited units, see the source record above the fields. |
 | **Partial counts** | Indexing was cancelled or a record was cut short. You can inspect earlier records, but editing is disabled. |
 | **Unknown type** (for example `201/7`) | Select the record to inspect its raw bytes. Unknown records are preserved when saving. |
 | **Decompressing STDF** | A local temporary file is being prepared. Cancel to discard it. Otherwise it is removed when you close or switch files. Offsets refer to uncompressed data. |

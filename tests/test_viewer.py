@@ -50,6 +50,38 @@ class ViewerTests(unittest.TestCase):
         self.wait_for(lambda: self.viewer.model.rowCount() > 0)
         self.assertEqual(self.viewer.windowTitle(), f"{DEMO.name} - {title}")
 
+    def test_inherited_units_are_from_the_first_test_not_the_last_visible_row(self):
+        def point(kind, site, units=None):
+            body = pack("<IBBBB", 42, 1, site, 0, 0)
+            if kind == 10:
+                body += pack("<f", 1.25)
+            else:
+                body += pack("<HHff", 0, 2, 1.25, 2.5)
+            if units is not None:
+                body += bytes(14 if kind == 10 else 22) + bytes([len(units)]) + units
+            return pack("<HBB", len(body), 15, kind) + body
+
+        self.path.write_bytes(
+            FAR + point(10, 1, b"V") + point(15, 1, b"A")
+            + b"\0\0\x14\x14" * 100
+            + point(10, 2, b"mV") + point(10, 2) + point(15, 2)
+            + point(10, 2, b"\0") + point(10, 2, b"")
+        )
+        view = self.viewer
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 108)
+        view.jump.setText("105")
+        view.go.click()
+        self.wait_for(lambda: view.model.index(104, 5).data() is not None and view.fields.rowCount() > 3)
+        self.assertEqual(view.model.index(103, 5).data(), "1.25 mV")
+        self.assertEqual(view.model.index(104, 5).data(), "1.25 V")
+        self.assertEqual(view.model.index(105, 5).data(), "1.25, 2.5 A")
+        self.assertEqual(view.model.index(106, 5).data(), "1.25")
+        self.assertEqual(view.model.index(107, 5).data(), "1.25 V")
+        self.assertIn("PTR #2", view.unit_note.text())
+        units = view.fields.findItems("UNITS", Qt.MatchFlag.MatchExactly)[0]
+        self.assertEqual(view.fields.item(units.row(), 2).text(), "Not stored")
+
     def test_type_filter_and_file_context_preserve_record_numbers(self):
         view = self.viewer
         view.open_path(DEMO)

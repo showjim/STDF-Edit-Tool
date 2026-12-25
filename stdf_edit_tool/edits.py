@@ -89,7 +89,7 @@ def _replace_text(
     index: RecordIndex, header: RecordHeader, raw: bytes, updates: dict[str, str], review: list[str],
 ) -> bytes:
     fields = decode_fields(header.name, raw, index.cpu_type)
-    if fields[-1].name == "EXTRA_BYTES":
+    if fields[-1].code == "raw":
         raise ValueError(f"Record {header.number} has unrecognized trailing data")
     if header.name == "MIR" and any(f.name == "JOB_NAM" and f.value is None for f in fields):
         raise ValueError("Cannot edit a MIR with missing required fields")

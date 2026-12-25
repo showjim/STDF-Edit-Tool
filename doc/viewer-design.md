@@ -35,8 +35,12 @@ the selected record in file order without losing the search.
   were accounted for, not that every field or record sequence is valid.
 - **Ready:** A worker owns the index and sends batches to a Qt 6 table
   using PySide6 Essentials. The table requests summaries for visible rows.
-  The [field decoder](../stdf_edit_tool/fields.py) reads the selected record
-  using the file's byte order. It shows stored values, not inherited defaults.
+  The [field decoder](../stdf_edit_tool/fields.py) leaves stored fields intact.
+  PTR and MPR summaries use the first record's unit for the same record type
+  and test number when omitted. An explicit override affects only its record.
+  The detail panel identifies the source record separately from `UNITS`.
+  MPR rows preview multiple results. FTR rows show result text or a valid
+  failing-pin count, with pass/fail in its own column.
 
 ## Small steps and checks
 

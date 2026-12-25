@@ -14,7 +14,7 @@ from time import monotonic
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, QThread, Qt, QTimer, Signal, Slot
 
 from .edits import Change, Patch, initial_sequence_end, prepare, save_copy
-from .fields import Field, FieldError, RecordRow, decode_fields
+from .fields import Field, FieldError, RecordRow, RecordSummaries, decode_fields
 from .index import LOCAL_TEMP, RecordHeader, StdfFormatError, open_index
 from .search import Query, Search
 
@@ -70,6 +70,7 @@ class FileWorker(QObject):
     def start(self) -> None:
         try:
             self._index = self._resources.enter_context(open_index(self.path, on_decompress=self._unpacking))
+            self._summaries = RecordSummaries(self._index)
             self._matches = self._resources.enter_context(
                 SpooledTemporaryFile(max_size=4 * 1024 * 1024, dir=LOCAL_TEMP)
             )
@@ -180,21 +181,11 @@ class FileWorker(QObject):
                 headers = [self._index.record(number) for number, in _NUMBER.iter_unpack(raw)]
             else:
                 headers = self._index.headers(start + 1, count)
-            rows = [self._summary(header) for header in headers]
+            rows = [self._summaries.row(header) for header in headers]
         except (OSError, StdfFormatError) as exc:
             self._fail(exc)
             return
         self.page_ready.emit(revision, start, rows)
-
-    def _summary(self, header: RecordHeader) -> RecordRow:
-        if header.name not in ("MIR", "PIR", "PRR", "PTR", "FTR", "MPR", "STR", "TSR", "HBR",
-                               "SBR", "SDR", "PCR", "PMR", "WIR", "WRR", "PSR", "BPS", "DTR"):
-            return RecordRow(header)
-        try:
-            fields = decode_fields(header.name, self._index.payload(header), self._index.cpu_type)
-        except FieldError as exc:
-            return RecordRow(header, description=str(exc), status="Error")
-        return RecordRow.from_fields(header, {field.name: field.value for field in fields})
 
     @Slot(object)
     def load_fields(self, header: RecordHeader) -> None:
@@ -206,7 +197,7 @@ class FileWorker(QObject):
         try:
             fields = decode_fields(header.name, raw, self._index.cpu_type)
         except FieldError as exc:
-            self.fields_ready.emit(header.number, [Field("RAW_DATA", "raw", raw)], str(exc))
+            self.fields_ready.emit(header.number, [Field("Raw bytes", "raw", raw)], str(exc))
         else:
             self.fields_ready.emit(header.number, fields, "")
 

@@ -1,10 +1,18 @@
 import unittest
 from struct import pack
 
-from stdf_edit_tool.fields import FieldError, decode_fields, verdict
+from stdf_edit_tool.fields import FieldError, RecordRow, decode_fields, verdict
+from stdf_edit_tool.index import RecordHeader
 
 
 class RecordFieldsTests(unittest.TestCase):
+    def test_functional_summary_respects_pin_count_validity_and_result_text(self):
+        header = RecordHeader(1, 0, 0, 15, 20)
+        self.assertEqual(RecordRow.from_fields(header, {"OPT_FLAG": 0, "NUM_FAIL": 3}).result,
+                         "3 failed pins")
+        self.assertEqual(RecordRow.from_fields(header, {"OPT_FLAG": 8, "NUM_FAIL": 3}).result, "")
+        self.assertEqual(RecordRow.from_fields(header, {"RSLT_TXT": "timeout"}).result, "timeout")
+
     def test_zero_result_is_not_an_omitted_trailing_field(self):
         raw = pack("<IBBBBf", 18, 1, 0, 0x80, 0, 0.0)
         fields = {f.name: f for f in decode_fields("PTR", raw, 2)}

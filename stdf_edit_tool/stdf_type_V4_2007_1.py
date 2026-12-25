@@ -62,8 +62,7 @@ TYPE = {'FAR': {'rec_typ': 0, 'rec_sub': 10, 'body': [['CPU_TYPE', 'U1'], ['STDF
                 'body': [['CONT_FLG', 'B1'], ['PSR_INDX', 'U2'], ['PSR_NAM', 'Cn'], ['OPT_FLG', 'B1'],
                          ['TOTP_CNT', 'U2'], ['LOCP_CNT', 'U2'], ['PAT_BGN', 'K0U8'], ['PAT_END', 'K0U8'],
                          ['PAT_FILE', 'K0Cn'], ['PAT_LBL', 'K0Cn'],
-                         # Add dummy field for PSR to disable these 3 items, seems like random ASCII char.
-                         ['Dummy1', 'U8'], ['FILE_UID', 'K0Cn'], ['ATPG_DSC', 'K0Cn'], ['SRC_ID', 'K0Cn']
+                         ['FILE_UID', 'K0Cn'], ['ATPG_DSC', 'K0Cn'], ['SRC_ID', 'K0Cn']
                          ]
                 },
         'NMR': {'rec_typ': 1,

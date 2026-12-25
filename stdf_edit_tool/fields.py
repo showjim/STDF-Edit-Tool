@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from struct import unpack, unpack_from
 from typing import NamedTuple
 
-from .index import RecordHeader
+from .index import RecordHeader, RecordIndex
 from .stdf_type_V4_2007_1 import TYPE
 
 
@@ -47,7 +47,7 @@ def _text(value: Value) -> str:
         return value.hex(" ") if value else "0 bytes"
     if isinstance(value, float):
         return format(value, ".9g")
-    if isinstance(value, str) and not value.strip():
+    if isinstance(value, str) and (not value.strip() or not value.isprintable()):
         return repr(value)
     return str(value)
 
@@ -129,7 +129,7 @@ class _Cursor:
 def decode_fields(name: str, raw: bytes, cpu_type: int) -> list[Field]:
     """Return physical values, including absent trailing fields as None."""
     if name not in TYPE:
-        return [Field("RAW_DATA", "raw", raw)]
+        return [Field("Raw bytes", "raw", raw)]
     cursor = _Cursor(raw, cpu_type)
     fields: list[Field] = []
     integers: dict[str, int] = {}
@@ -139,9 +139,6 @@ def decode_fields(name: str, raw: bytes, cpu_type: int) -> list[Field]:
         fields.append(Field("GEN_DATA", "Vn", cursor.generic(count), 2))
     else:
         for key, code in TYPE[name]["body"]:
-            # V4-2007.1 lists no padding field between PAT_LBL and FILE_UID.
-            if name == "PSR" and key == "Dummy1":
-                continue
             offset = cursor.pos
             value: Value = None
             if cursor.pos < len(raw):
@@ -163,8 +160,12 @@ def decode_fields(name: str, raw: bytes, cpu_type: int) -> list[Field]:
                     raise FieldError(f"{name}.{key}: {exc}") from exc
             fields.append(Field(key, code, value, offset))
     if cursor.pos < len(raw):
-        fields.append(Field("EXTRA_BYTES", "raw", raw[cursor.pos:], cursor.pos))
+        fields.append(Field("Trailing bytes", "raw", raw[cursor.pos:], cursor.pos))
     return fields
+
+
+def read_fields(index: RecordIndex, header: RecordHeader) -> list[Field]:
+    return decode_fields(header.name, index.payload(header), index.cpu_type)
 
 
 def verdict(values: dict[str, Value]) -> str:
@@ -206,9 +207,11 @@ class RecordRow:
     description: str = ""
     result: str = ""
     status: str = ""
+    inherited_unit: tuple[str, int] | None = None
 
     @classmethod
-    def from_fields(cls, header: RecordHeader, values: dict[str, Value]) -> "RecordRow":
+    def from_fields(cls, header: RecordHeader, values: dict[str, Value],
+                    inherited_unit: tuple[str, int] | None = None) -> "RecordRow":
         head, site = values.get("HEAD_NUM"), values.get("SITE_NUM")
         location = ""
         if head is not None:
@@ -223,10 +226,58 @@ class RecordRow:
             result = "  ".join(f"{prefix}{values[key]}" for key, prefix in
                                (("HARD_BIN", "HB "), ("SOFT_BIN", "SB "))
                                if values.get(key) not in (None, 65535))
-        elif header.name == "PTR" and isinstance(values.get("RESULT"), float):
+        elif header.name in ("PTR", "MPR"):
             flags, param = values.get("TEST_FLG"), values.get("PARM_FLG")
-            if isinstance(flags, int) and isinstance(param, int) and not (flags & 0x3F or param & 7):
-                result = f"{values['RESULT']:.7g} {values.get('UNITS') or ''}".rstrip()
-            else:
-                result = "Invalid"
-        return cls(header, location, "" if test is None else str(test), description, result, verdict(values))
+            value = values.get("RESULT") if header.name == "PTR" else values.get("RTN_RSLT")
+            if isinstance(value, float):
+                result = f"{value:.7g}"
+            elif isinstance(value, tuple) and value:
+                result = ", ".join(f"{n:.7g}" if isinstance(n, float) else str(n) for n in value[:2])
+                if len(value) > 2:
+                    result += f" (+{len(value) - 2})"
+            if result:
+                unit = inherited_unit[0] if inherited_unit else values.get("UNITS")
+                if not isinstance(flags, int) or not isinstance(param, int) or flags & 0x3F or param & 7:
+                    result = "Invalid"
+                elif unit and unit != "\x00":
+                    result += f" {unit}"
+        elif header.name == "FTR":
+            text, count, opt = values.get("RSLT_TXT"), values.get("NUM_FAIL"), values.get("OPT_FLAG")
+            if isinstance(text, str) and text:
+                result = text
+            elif isinstance(count, int) and isinstance(opt, int) and not opt & 8:
+                result = f"{count} failed pin" + ("" if count == 1 else "s")
+        return cls(header, location, "" if test is None else str(test), description, result,
+                   verdict(values), inherited_unit)
+
+
+class RecordSummaries:
+    """Resolve default units for the table without changing the stored fields."""
+
+    def __init__(self, index: RecordIndex) -> None:
+        self._index = index
+        self._units: dict[int, str] = {}
+
+    def _inherited(self, header: RecordHeader, values: dict[str, Value]) -> tuple[str, int] | None:
+        test = values.get("TEST_NUM")
+        # A single NUL explicitly clears the default, unlike a zero-length C*n.
+        if header.name not in ("PTR", "MPR") or values.get("UNITS") or not isinstance(test, int):
+            return None
+        number = self._index.first_test(header, test)
+        if number is None or number >= header.number:
+            return None
+        if number not in self._units:
+            fields = read_fields(self._index, self._index.record(number))
+            unit = next(f.value for f in fields if f.name == "UNITS")
+            self._units[number] = unit if isinstance(unit, str) and unit != "\x00" else ""
+        return (self._units[number], number) if self._units[number] else None
+
+    def row(self, header: RecordHeader) -> RecordRow:
+        if header.name not in ("MIR", "PIR", "PRR", "PTR", "FTR", "MPR", "STR", "TSR", "HBR",
+                               "SBR", "SDR", "PCR", "PMR", "WIR", "WRR", "PSR", "BPS", "DTR"):
+            return RecordRow(header)
+        try:
+            values = {f.name: f.value for f in read_fields(self._index, header)}
+            return RecordRow.from_fields(header, values, self._inherited(header, values))
+        except FieldError as exc:
+            return RecordRow(header, description=str(exc), status="Error")

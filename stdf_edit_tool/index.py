@@ -70,6 +70,8 @@ class RecordIndex:
         far = source.read(6)
         self._header = _header_format(far)
         self.cpu_type = far[4]
+        self._test_num = Struct(">I" if self.cpu_type == 1 else "<I")
+        self._first_test: dict[tuple[int, int], int] = {}
         self.file_size = source.seek(0, SEEK_END)
         self.indexed_bytes = 0
         self._count = 0
@@ -111,10 +113,17 @@ class RecordIndex:
                 raise StdfFormatError(offset, "Truncated record body")
             self._content.update(raw)
             self._content.update(body)
+            if rec_typ == 15 and rec_sub in (10, 15) and length >= self._test_num.size:
+                test, = self._test_num.unpack_from(body)
+                self._first_test.setdefault((rec_sub, test), self._count + 1)
             self._entries.write(_ENTRY.pack(offset, length, rec_typ, rec_sub))
             self._counts[rec_typ, rec_sub] += 1
             self._count += 1
             self.indexed_bytes = end
+
+    def first_test(self, header: RecordHeader, test: int) -> int | None:
+        """PTR and MPR defaults are separate and follow file order, not display order."""
+        return self._first_test.get((header.rec_sub, test))
 
     def record(self, number: int) -> RecordHeader:
         """Look up a one-based record number in the original file order."""
