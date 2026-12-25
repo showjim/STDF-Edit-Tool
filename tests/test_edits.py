@@ -98,6 +98,16 @@ class EditTests(unittest.TestCase):
                 save_copy(index, [Change(4, "delete")], self.target)
         self.assertFalse(self.target.exists())
 
+    def test_recovered_archive_cannot_be_saved(self):
+        path = self.path.with_suffix(".gz")
+        path.write_bytes(gzip.compress(SOURCE)[:-8])
+        with open_index(path) as index:
+            with self.assertRaisesRegex(ValueError, "gzip"):
+                index.scan()
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                save_copy(index, [Change(4, "delete")], self.target)
+        self.assertFalse(self.target.exists())
+
     def test_same_size_source_change_cannot_change_a_reviewed_deletion(self):
         changes = [Change(4, "delete")]
         before = self.path.stat()

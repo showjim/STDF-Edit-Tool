@@ -104,7 +104,24 @@ class RecordIndexTests(unittest.TestCase):
             with self.assertRaises(CancelledError), open_index(path, on_decompress=interrupt):
                 self.fail("Cancelled input must not produce an index")
             self.assertEqual(list(Path(folder).iterdir()), [path])
-            path.write_bytes(data[:-4])
+            path.write_bytes(data[:6])
             with self.assertRaisesRegex(StdfFormatError, "gzip"), open_index(path):
-                self.fail("Broken input must not produce an index")
+                self.fail("No STDF bytes were recovered")
             self.assertEqual(list(Path(folder).iterdir()), [path])
+
+    def test_damaged_gzip_keeps_complete_records_even_in_a_small_final_block(self):
+        raw = FAR + b"\x00\x00\x14\x14"
+        compressed = gzip.compress(raw)
+        bad_crc = compressed[:-8] + bytes(4) + compressed[-4:]
+        for data in (compressed[:-4], bad_crc, gzip.compress(raw + b"\x03\x00\x32")[:-8]):
+            with self.subTest(size=len(data)), TemporaryDirectory() as folder, patch("tempfile.tempdir", folder):
+                path = Path(folder) / "broken.stdf.gz"
+                path.write_bytes(data)
+                with open_index(path) as index:
+                    with self.assertRaises(StdfFormatError):
+                        index.scan()
+                    self.assertFalse(index.complete)
+                    self.assertEqual(index.counts, {"FAR": 1, "EPS": 1})
+                    self.assertEqual(index.record(2).offset, 6)
+                    self.assertIn("gzip", index.recovery_warning)
+                self.assertEqual(list(Path(folder).iterdir()), [path])

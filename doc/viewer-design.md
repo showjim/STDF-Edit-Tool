@@ -31,10 +31,11 @@ Text searches match values by default; field names are opt-in.
   bodies in memory. Each index entry holds a 64-bit offset,
   length, type and subtype. Above 8 MiB the index moves to a temporary file
   that closes with the index. It stores no measurement values.
-- **Incomplete files:** Unknown types keep their numeric type/subtype.
-  A truncated header or body stops the scan at that record. Earlier records
-  remain available and counts are partial. A complete scan means all bytes
-  were accounted for, not that every field or record sequence is valid.
+- **Incomplete files:** A truncated header or body stops the scan at that
+  record. Earlier records remain visible with partial counts. If gzip fails
+  after a readable FAR, the viewer offers only the complete records recovered
+  before the break. A persistent warning marks them unverified. Even a full
+  MRR cannot enable editing after a failed gzip integrity check.
 - **Ready:** A worker owns the index and sends batches to a Qt 6 table
   using PySide6 Essentials. The table requests summaries for visible rows.
   The [field decoder](../stdf_edit_tool/fields.py) leaves stored fields intact.

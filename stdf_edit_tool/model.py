@@ -37,6 +37,7 @@ class Progress:
     skipped: int
     error: str
     edit_issue: str
+    recovery_warning: str
 
 
 class FileWorker(QObject):
@@ -172,7 +173,7 @@ class FileWorker(QObject):
                 self._revision, index.counts, len(index),
                 self._matched if search and not self._showing_file else len(index), percent,
                 index.complete, self._cancelled, filtering, self._search_cancelled,
-                search.skipped if search else 0, self._error, self._edit_issue or "",
+                search.skipped if search else 0, self._error, self._edit_issue or "", index.recovery_warning,
             ))
 
     @Slot(int, int, int)

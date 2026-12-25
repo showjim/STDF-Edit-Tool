@@ -74,6 +74,7 @@ class RecordIndex:
         self._first_test: dict[tuple[int, int], int] = {}
         self.file_size = source.seek(0, SEEK_END)
         self.indexed_bytes = 0
+        self.recovery_warning = ""
         self._count = 0
         self._counts: Counter[tuple[int, int]] = Counter()
         self._original: tuple[Path, os.stat_result] | None = None
@@ -84,7 +85,7 @@ class RecordIndex:
 
     @property
     def complete(self) -> bool:
-        return self.indexed_bytes == self.file_size
+        return self.indexed_bytes == self.file_size and not self.recovery_warning
 
     @property
     def counts(self) -> dict[str, int]:
@@ -98,7 +99,7 @@ class RecordIndex:
         self._source.seek(self.indexed_bytes)
         self._entries.seek(0, SEEK_END)
 
-        while not self.complete and (stop is None or self._count < stop):
+        while self.indexed_bytes < self.file_size and (stop is None or self._count < stop):
             offset = self.indexed_bytes
             raw = self._source.read(self._header.size)
             if len(raw) != self._header.size:
@@ -120,6 +121,8 @@ class RecordIndex:
             self._counts[rec_typ, rec_sub] += 1
             self._count += 1
             self.indexed_bytes = end
+        if self.indexed_bytes == self.file_size and self.recovery_warning:
+            raise StdfFormatError(self.indexed_bytes, "End of unverified gzip data")
 
     def first_test(self, header: RecordHeader, test: int) -> int | None:
         """PTR and MPR defaults are separate and follow file order, not display order."""
@@ -213,21 +216,26 @@ class _LocalTempDir(os.PathLike[str]):
 LOCAL_TEMP = _LocalTempDir()
 
 
-def _unpack(source: IO[bytes], target: IO[bytes], progress: Callable[[int, int], None] | None) -> None:
+def _unpack(source: IO[bytes], target: IO[bytes], progress: Callable[[int, int], None] | None) -> str:
     size = source.seek(0, SEEK_END)
     source.seek(0)
+    warning = ""
     try:
         with gzip.GzipFile(fileobj=source, mode="rb") as compressed:
             while True:
                 if progress:
                     progress(source.tell(), size)
-                block = compressed.read(1024 * 1024)
+                # read1 returns available bytes before a later trailer check can fail.
+                block = compressed.read1(1024 * 1024)
                 if not block:
                     break
                 target.write(block)
     except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
-        raise StdfFormatError(0, f"Invalid gzip stream: {exc}") from exc
+        if target.tell() < 6:
+            raise StdfFormatError(0, f"Invalid gzip stream: {exc}") from exc
+        warning = f"Damaged gzip: {exc}. Recovered records are unverified and read-only."
     target.seek(0)
+    return warning
 
 
 @contextmanager
@@ -241,11 +249,13 @@ def open_index(
     with ExitStack() as stack:
         source: IO[bytes] = stack.enter_context(path.open("rb"))
         original = (path.absolute(), os.fstat(source.fileno()))
+        warning = ""
         if path.suffix.lower() == ".gz":
             unpacked = stack.enter_context(TemporaryFile(mode="w+b", dir=LOCAL_TEMP))
-            _unpack(source, unpacked, on_decompress)
+            warning = _unpack(source, unpacked, on_decompress)
             source = unpacked
         entries = stack.enter_context(SpooledTemporaryFile(max_size=_MEMORY_LIMIT, dir=LOCAL_TEMP))
         index = RecordIndex(source, entries)
+        index.recovery_warning = warning
         index._original = original
         yield index

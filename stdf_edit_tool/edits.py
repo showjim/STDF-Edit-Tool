@@ -51,6 +51,8 @@ def _encode_text(text: str) -> bytes:
 
 def initial_sequence_end(index: RecordIndex) -> int:
     """Check edit eligibility and return the last protected header position."""
+    if index.recovery_warning:
+        raise ValueError(index.recovery_warning)
     counts = index.counts
     if not index.complete or any(counts.get(kind) != 1 for kind in ("FAR", "MIR", "MRR")):
         raise ValueError("Editing requires a complete scan with one FAR, MIR and MRR")
@@ -220,6 +222,8 @@ def _verify_copy(index: RecordIndex, changes: list[Change], path: Path, progress
         grouped[change.number].append(change)
     delta = sum((c.action == "insert") - (c.action == "delete") for c in changes)
     with open_index(path, on_decompress=lambda *_: progress(50)) as saved:
+        if saved.recovery_warning:
+            raise OSError(f"Copy verification failed: {saved.recovery_warning}")
         while not saved.complete:
             saved.scan(4096)
             progress(50 + saved.indexed_bytes * 20 // saved.file_size)

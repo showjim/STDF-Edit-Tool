@@ -145,6 +145,12 @@ class Viewer(QMainWindow):
         toolbar.addWidget(self.go)
         layout.addLayout(toolbar)
 
+        self.recovery_warning = _label("")
+        self.recovery_warning.setWordWrap(True)
+        self.recovery_warning.setStyleSheet("background: #fff2c2; color: #603900; padding: 6px;")
+        self.recovery_warning.hide()
+        layout.addWidget(self.recovery_warning)
+
         self.search = SearchBar()
         self.search.apply.connect(self._find)
         self.search.clear.connect(self._clear_search)
@@ -271,6 +277,7 @@ class Viewer(QMainWindow):
         self._items.clear()
         self.model.reset_view()
         self.search.display(Query())
+        self.recovery_warning.hide()
         self._show_record()
         self._set_navigation(False)
         self.context_button.setText("Show in file")
@@ -348,7 +355,9 @@ class Viewer(QMainWindow):
         self._set_busy(update.filtering or not (update.complete or update.cancelled or update.error))
         self.progress.setValue(update.percent)
         self._set_navigation(update.scanned > 0)
-        self.editor.set_available(update.complete and not update.filtering, update.edit_issue)
+        self.recovery_warning.setText(update.recovery_warning)
+        self.recovery_warning.setVisible(bool(update.recovery_warning))
+        self.editor.set_available(update.complete and not update.filtering, update.recovery_warning or update.edit_issue)
         for name, count in {"": update.scanned, **update.counts}.items():
             if name not in self._items:
                 item = QTreeWidgetItem([name or "All"])

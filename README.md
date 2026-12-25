@@ -94,7 +94,7 @@ cannot be edited. The viewer does not add an audit record automatically.
 | **Not stored** | The field is absent, not zero. For inherited units, see the source record above the fields. |
 | **Partial counts** | Indexing was cancelled or a record was cut short. You can inspect earlier records, but editing is disabled. |
 | **Unknown type** (for example `201/7`) | Select the record to inspect its raw bytes. Unknown records are preserved when saving. |
-| **Decompressing STDF** | A local temporary file is being prepared. Cancel to discard it. Otherwise it is removed when you close or switch files. Offsets refer to uncompressed data. |
+| **Damaged gzip** | Recovered records are unverified and read-only. Get a fresh copy before editing. |
 
 <details>
 <summary>For developers: install, test and read the index from Python</summary>

@@ -1,3 +1,4 @@
+import gzip
 import os
 import unittest
 from collections.abc import Callable
@@ -163,6 +164,20 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(view.offset.text(), "Byte offset: 6")
         self.wait_for(lambda: view.fields.rowCount() == 4)
         self.assertEqual(view.fields.item(3, 2).text(), "78")
+
+    def test_gzip_recovery_is_visibly_read_only_even_with_a_complete_mrr(self):
+        view = self.viewer
+        path = self.path.with_suffix(".std.gz")
+        path.write_bytes(gzip.compress(DEMO.read_bytes(), compresslevel=1)[:-4])
+        view.open_path(path)
+        self.wait_for(lambda: "Partial" in view.status.text() or "Could not read" in view.status.text())
+        self.assertEqual(view.model.rowCount(), 59_890)
+        self.assertFalse(view.editor.mode.isEnabled())
+        self.assertIn("unverified", view.recovery_warning.text().lower())
+        self.assertTrue(view.recovery_warning.isVisible())
+        view.open_path(DEMO)
+        self.wait_for(view.editor.mode.isEnabled)
+        self.assertFalse(view.recovery_warning.isVisible())
 
     def test_combined_search_joins_each_test_to_its_own_site(self):
         def record(typ, sub, data):
