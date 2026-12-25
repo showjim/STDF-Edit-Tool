@@ -3,7 +3,7 @@
 See the [new viewer design and feature plan](doc/viewer-design.md) for what
 is ready, what comes next and how to verify each step.
 
-## Run the read-only viewer
+## Run the viewer
 
 From the project directory in a Python 3.10+ virtual environment:
 
@@ -38,6 +38,24 @@ and part IDs are exact. Part filters follow the matching PIR/PRR pair on
 each head and site, so you can find tests by their part's final bins.
 Aborted, unexecuted and unknown outcomes do not count as failures.
 The left panel always counts all indexed records. **Clear** removes filters.
+
+## Save text changes to a copy
+
+1. Finish indexing, then click **Enable editing** and confirm. The table
+   continues to show the original file.
+2. Choose an editable description in MIR, MRR, WRR or PRR, or select a
+   DTR to edit or delete its text record. **Add DTR after** inserts a
+   new note after the selected record. Each field accepts up to 255
+   printable ASCII bytes. Check DTR messages carefully before deletion.
+3. Use **Undo** to remove the last pending action. **Review and save copy**
+   shows the final changes before you choose a new filename. Use `.gz`
+   for gzip output. The viewer checks the copy before publishing it to
+   that filename and never overwrites an existing file.
+
+Test values, limits, identifiers, bins and outcomes are read-only. No audit
+record is added automatically.
+
+## Tests
 
 Run `python -m unittest discover -s tests` to check the viewer and index.
 

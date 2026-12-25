@@ -48,8 +48,8 @@ the selected record in file order without losing the search.
 | Ready | Search and filter | On the demo, PTR plus **Failures only** returns 108 records. **Show in file** on the first match shows record 463. Check interleaved sites and **Back to results** in the [viewer tests](../tests/test_viewer.py). |
 | Ready | Gzip input | Compare record counts, offsets and payloads with the plain file. Check that cancelling decompression, a bad archive and closing the file release temporary data. |
 | Ready | Text edits and copy verification in Python | [Edit tests](../tests/test_edits.py) check exact bytes after multiple changes, missing optional fields, blocked records, cancellation and no overwrite. |
-| Next | Confirm, undo and save in the window | Confirm entry into edit mode, stage changes and undo. Review all changes before saving. Reopen the copy and check the original is untouched. |
-| Planned | Portable Windows app | Open a file offline on a machine without Python, tester software or administrator rights. |
+| Ready | Confirm, undo and save in the window | Decline editing, then enable it. Stage a deletion, undo it, edit a DTR and cancel the review. Confirm no file exists until the reviewed change is saved. |
+| Next | Portable Windows app | Open a file offline on a machine without Python, tester software or administrator rights. |
 
 ## Editing scope
 

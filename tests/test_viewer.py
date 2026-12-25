@@ -5,11 +5,13 @@ from pathlib import Path
 from struct import pack
 from tempfile import TemporaryDirectory
 from time import monotonic
+from unittest.mock import patch
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
 
+from stdf_edit_tool.index import open_index
 from stdf_edit_tool.viewer import Viewer
 
 
@@ -69,6 +71,7 @@ class ViewerTests(unittest.TestCase):
         view.cancel.click()
         self.wait_for(lambda: "Cancelled" in view.status.text())
         self.assertIn("Partial", view.status.text())
+        self.assertFalse(view.editor.mode.isEnabled())
         self.assertLess(view.model.rowCount(), 1_000_001)
         view.jump.setText("2")
         view.go.click()
@@ -127,3 +130,44 @@ class ViewerTests(unittest.TestCase):
         QTest.keyClick(view.search.site, Qt.Key.Key_Return)
         self.wait_for(lambda: "No matches" in view.status.text())
         self.assertEqual(view.model.rowCount(), 0)
+
+    def test_confirm_stage_undo_and_review_before_saving(self):
+        view = self.viewer
+        bar = view.editor
+        view.open_path(DEMO.with_name("a595.stdf"))
+        self.wait_for(bar.mode.isEnabled)
+        self.assertTrue(bar.isHidden())
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            bar.mode.click()
+            self.assertTrue(bar.isHidden())
+
+        with (
+            patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+            patch.object(QMessageBox, "warning") as warning,
+            patch.object(QMessageBox, "information") as saved,
+            patch.object(QInputDialog, "getText", return_value=("New note", True)),
+            patch.object(QFileDialog, "getSaveFileName", return_value=(str(self.path), "")) as save_as,
+        ):
+            bar.mode.click()
+            view.jump.setText("143")
+            view.go.click()
+            self.wait_for(bar.delete.isEnabled)
+            bar.delete.click()
+            self.wait_for(bar.undo.isEnabled)
+            bar.undo.click()
+            self.wait_for(lambda: bar.edit.isEnabled() and not bar.review.isEnabled())
+            bar.edit.click()
+            self.wait_for(bar.review.isEnabled)
+            with patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Rejected):
+                bar.review.click()
+            save_as.assert_not_called()
+            self.assertFalse(self.path.exists())
+            with patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Accepted):
+                bar.review.click()
+            self.wait_for(lambda: saved.called or warning.called)
+            warning.assert_not_called()
+            self.assertTrue(bar.isHidden())
+        with open_index(self.path) as index:
+            index.scan()
+            self.assertEqual(len(index), 40_651)
+            self.assertEqual(index.payload(index.record(143)), b"\x08New note")

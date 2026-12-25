@@ -1,4 +1,4 @@
-"""Read-only desktop viewer for STDF V4 files."""
+"""Desktop viewer and text editor for STDF V4 files."""
 
 import argparse
 import sys
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from .editor import EditBar
 from .fields import Field
 from .index import RecordHeader
 from .model import FileWorker, Progress, RecordTable
@@ -128,7 +129,9 @@ class Viewer(QMainWindow):
         self.addAction("Go to record", QKeySequence("Ctrl+G"), self._focus_jump)
         toolbar.addWidget(self.open_button)
         toolbar.addWidget(self.file_name, 1)
-        toolbar.addWidget(_label("Read only"))
+        self.editor = EditBar()
+        self.editor.busy_changed.connect(self._edit_busy)
+        toolbar.addWidget(self.editor.mode)
         toolbar.addSpacing(18)
         toolbar.addWidget(self.jump)
         toolbar.addWidget(self.go)
@@ -139,6 +142,7 @@ class Viewer(QMainWindow):
         self.search.clear.connect(self._clear_search)
         self.addAction("Search", QKeySequence.StandardKey.Find, self.search.text.setFocus)
         layout.addWidget(self.search)
+        layout.addWidget(self.editor)
 
         panes = QSplitter()
         self.types = QTreeWidget()
@@ -231,6 +235,13 @@ class Viewer(QMainWindow):
         self.search.setEnabled(available)
         self.context_button.setEnabled(available and (self.model.query != Query() or self._return_to is not None))
 
+    @Slot(bool)
+    def _edit_busy(self, busy: bool) -> None:
+        self.open_button.setDisabled(busy)
+        self.types.setDisabled(busy)
+        self.table.setDisabled(busy)
+        self._set_navigation(not busy)
+
     @Slot()
     def _choose_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Open STDF", "", "STDF files (*.std *.stdf *.gz)")
@@ -238,6 +249,8 @@ class Viewer(QMainWindow):
             self.open_path(Path(path))
 
     def open_path(self, path: Path) -> None:
+        if not self.editor.can_leave():
+            return
         self._stop_worker()
         self._progress = None
         self._return_to = None
@@ -259,6 +272,7 @@ class Viewer(QMainWindow):
 
         self._thread = QThread(self)
         worker = self._worker = FileWorker(path, self.model.revision)
+        self.editor.bind(worker)
         worker.moveToThread(self._thread)
         self._thread.started.connect(worker.start)
         self._thread.finished.connect(worker.close)
@@ -286,6 +300,7 @@ class Viewer(QMainWindow):
             self._thread.requestInterruption()
 
     def _stop_worker(self) -> None:
+        self.editor.set_available(False)
         if self._thread is not None:
             self._interrupt()
             self._thread.quit()
@@ -295,6 +310,9 @@ class Viewer(QMainWindow):
             self._worker = None
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if not self.editor.can_leave():
+            event.ignore()
+            return
         self._stop_worker()
         super().closeEvent(event)
 
@@ -318,6 +336,11 @@ class Viewer(QMainWindow):
         self._set_busy(update.filtering or not (update.complete or update.cancelled or update.error))
         self.progress.setValue(update.percent)
         self._set_navigation(update.scanned > 0)
+        self.editor.set_available(
+            update.complete and not update.filtering
+            and all(update.counts.get(name) == 1 for name in ("FAR", "MIR", "MRR"))
+            and update.counts.get("PCR", 0) > 0
+        )
         for name, count in {"": update.scanned, **update.counts}.items():
             if name not in self._items:
                 item = QTreeWidgetItem([name or "All"])
@@ -434,6 +457,7 @@ class Viewer(QMainWindow):
             return
         self._selected = header
         self.fields.setRowCount(0)
+        self.editor.select(None, [])
         self.value.clear()
         self.field_error.hide()
         if header is None:
@@ -451,6 +475,7 @@ class Viewer(QMainWindow):
             return
         self.field_error.setText(error)
         self.field_error.setVisible(bool(error))
+        self.editor.select(header if not error else None, fields)
         rows = [Field("REC_LEN", "U2", header.rec_len), Field("REC_TYP", "U1", header.rec_typ),
                 Field("REC_SUB", "U1", header.rec_sub), *fields]
         self.fields.setRowCount(len(rows))
@@ -468,11 +493,14 @@ class Viewer(QMainWindow):
     def _show_value(self) -> None:
         item = self.fields.item(self.fields.currentRow(), 2)
         self.value.setPlainText(item.text() if item else "")
+        field = self.fields.item(self.fields.currentRow(), 0)
+        if field:
+            self.editor.field.setCurrentText(field.text())
 
 
 def main() -> int:
     app = QApplication(sys.argv)
-    parser = argparse.ArgumentParser(description="Browse STDF records without editing the file.")
+    parser = argparse.ArgumentParser(description="Browse STDF records and edit text in a verified copy.")
     parser.add_argument("file", nargs="?", type=Path)
     args = parser.parse_args(app.arguments()[1:])
     window = Viewer()

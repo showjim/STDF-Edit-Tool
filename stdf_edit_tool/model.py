@@ -8,10 +8,12 @@ from io import SEEK_END
 from pathlib import Path
 from struct import Struct
 from tempfile import SpooledTemporaryFile
+from threading import Event
 from time import monotonic
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, QThread, Qt, QTimer, Signal, Slot
 
+from .edits import Change, prepare, save_copy
 from .fields import Field, FieldError, RecordRow, decode_fields
 from .index import RecordHeader, StdfFormatError, local_temp_dir, open_index
 from .search import Query, Search
@@ -42,6 +44,10 @@ class FileWorker(QObject):
     page_ready = Signal(int, int, object)
     fields_ready = Signal(int, object, str)
     stopped = Signal(str)
+    reviewed = Signal(object, object)
+    edit_error = Signal(str)
+    saving = Signal(int)
+    saved = Signal(object)
 
     def __init__(self, path: Path, revision: int) -> None:
         super().__init__()
@@ -193,6 +199,31 @@ class FileWorker(QObject):
             self.fields_ready.emit(header.number, [Field("RAW_DATA", "raw", raw)], str(exc))
         else:
             self.fields_ready.emit(header.number, fields, "")
+
+    @Slot(object)
+    def review(self, changes: list[Change]) -> None:
+        try:
+            patches = prepare(self._index, changes)
+        except (ValueError, OSError) as exc:
+            self.edit_error.emit(str(exc))
+            return
+        self.reviewed.emit(changes, [message for patch in patches for message in patch.review])
+
+    @Slot(object, object, object)
+    def save(self, changes: list[Change], target: Path, cancel: Event) -> None:
+        def progress(percent: int) -> None:
+            if cancel.is_set():
+                raise CancelledError
+            self.saving.emit(percent)
+
+        try:
+            save_copy(self._index, changes, target, progress)
+        except CancelledError:
+            self.edit_error.emit("Save cancelled. The changes are still pending.")
+        except (ValueError, OSError) as exc:
+            self.edit_error.emit(str(exc))
+        else:
+            self.saved.emit(target)
 
 
 class RecordTable(QAbstractTableModel):

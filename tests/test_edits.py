@@ -86,3 +86,12 @@ class EditTests(unittest.TestCase):
                 save_copy(index, changes, self.target, cancel)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
         self.assertEqual(self.path.read_bytes(), SOURCE)
+
+    def test_changed_source_requires_reopening(self):
+        with open_index(self.path) as index:
+            index.scan()
+            with self.path.open("ab") as other:
+                other.write(b"\x00")
+            with self.assertRaisesRegex(OSError, "original file changed"):
+                save_copy(index, [Change(4, "delete")], self.target)
+        self.assertFalse(self.target.exists())
