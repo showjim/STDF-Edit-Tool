@@ -1,3 +1,4 @@
+**English** | [简体中文](README_zh.md)
 # STDF Edit Tool
 
 Inspect STDF V4 and V4-2007.1 files offline. Find failed tests and edit
