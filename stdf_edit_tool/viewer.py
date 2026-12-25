@@ -22,6 +22,48 @@ from .search import Query
 
 _WINDOW_TITLE = f"STDF Viewer v{__version__}"
 
+_RECORD_DESCRIPTIONS = {
+    "FAR": "File Attributes Record\nIdentifies the CPU type and STDF version used to decode the file.",
+    "ATR": "Audit Trail Record\nLogs when and how the file was modified.",
+    "VUR": "Version Update Record\nLists the extensions to STDF V4 used in the file.",
+    "MIR": "Master Information Record\nIdentifies the lot, tester and test program for the run.",
+    "MRR": "Master Results Record\nRecords the finish time and final disposition of the run.",
+    "PCR": "Part Count Record\nSummarizes part counts for one site or all sites.",
+    "HBR": "Hardware Bin Record\nCounts parts sorted into a physical bin.",
+    "SBR": "Software Bin Record\nCounts parts assigned to a logical bin.",
+    "PMR": "Pin Map Record\nMaps a tester channel to physical and logical pin names.",
+    "PGR": "Pin Group Record\nGroups a set of pins under one name.",
+    "PLR": "Pin List Record\nDefines the operating mode and display radix for pins or pin groups.",
+    "RDR": "Retest Data Record\nIdentifies the hardware bins selected for retest.",
+    "SDR": "Site Description Record\nDescribes the test sites and equipment connected to a test head.",
+    "PSR": "Pattern Sequence Record\nLists the pattern files and cycle ranges for a scan test.",
+    "NMR": "Name Map Record\nMaps pin map indexes to ATPG signal names.",
+    "CNR": "Scan Cell Name Record\nMaps a scan chain and bit position to a cell name.",
+    "SSR": "Scan Structure Record\nLists the chains that make up a scan structure.",
+    "CDR": "Chain Description Record\nDescribes a scan chain's length, pins and clocks.",
+    "WIR": "Wafer Information Record\nMarks the start of testing for a wafer.",
+    "WRR": "Wafer Results Record\nSummarizes part counts and results for a wafer.",
+    "WCR": "Wafer Configuration Record\nDefines wafer dimensions, orientation and die coordinates.",
+    "PIR": "Part Information Record\nMarks the start of testing for a part at a site.",
+    "PRR": "Part Results Record\nRecords a part's test outcome, bin assignments and test time.",
+    "TSR": "Test Synopsis Record\nSummarizes execution counts, failures and statistics for one test.",
+    "PTR": "Parametric Test Record\nStores one measurement from a parametric test on a part.",
+    "MPR": "Multiple-Result Parametric Record\nStores multiple measurements from one parametric test.",
+    "FTR": "Functional Test Record\nReports the outcome and failure details of a functional test.",
+    "STR": "Scan Test Record\nReports scan test results, including failing cycles and pins.",
+    "BPS": "Begin Program Section Record\nMarks the start of a test program section.",
+    "EPS": "End Program Section Record\nMarks the end of the current test program section.",
+    "GDR": "Generic Data Record\nStores typed data that does not fit another record type.",
+    "DTR": "Datalog Text Record\nStores a text message for the datalog.",
+}
+
+
+def _type_tooltip(name: str) -> str:
+    if "/" in name:
+        rec_typ, rec_sub = name.split("/")
+        return f"Unrecognized record type\nREC_TYP: {rec_typ}, REC_SUB: {rec_sub}"
+    return f"{name} \u2014 {_RECORD_DESCRIPTIONS[name]}"
+
 
 def _label(text: str) -> QLabel:
     label = QLabel(text)
@@ -361,6 +403,10 @@ class Viewer(QMainWindow):
         for name, count in {"": update.scanned, **update.counts}.items():
             if name not in self._items:
                 item = QTreeWidgetItem([name or "All"])
+                if name:
+                    tooltip = _type_tooltip(name)
+                    item.setToolTip(0, tooltip)
+                    item.setToolTip(1, tooltip)
                 item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self._items[name] = item
                 self.types.addTopLevelItem(item)

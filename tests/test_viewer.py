@@ -8,14 +8,16 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from unittest.mock import patch
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QHelpEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox, QToolTip
 
 from stdf_edit_tool import __version__
 from stdf_edit_tool.fields import read_fields
 from stdf_edit_tool.index import open_index
-from stdf_edit_tool.viewer import Viewer
+from stdf_edit_tool.stdf_type_V4_2007_1 import TYPE
+from stdf_edit_tool.viewer import Viewer, _type_tooltip
 
 
 DEMO = Path(__file__).resolve().parents[1] / "sample_stdf" / "demofile.stdf"
@@ -83,6 +85,41 @@ class ViewerTests(unittest.TestCase):
         self.assertIn("PTR #2", view.unit_note.text())
         units = view.fields.findItems("UNITS", Qt.MatchFlag.MatchExactly)[0]
         self.assertEqual(view.fields.item(units.row(), 2).text(), "Not stored")
+
+    def test_every_known_type_has_a_full_name_and_purpose(self):
+        for name in TYPE:
+            with self.subTest(name=name):
+                title, purpose = _type_tooltip(name).splitlines()
+                self.assertTrue(title.startswith(name + " \u2014 "))
+                self.assertTrue(title.endswith(" Record"))
+                self.assertTrue(purpose.strip())
+
+    def test_sidebar_tooltips_explain_types_without_changing_the_filter(self):
+        point = pack("<HBBIBBBBf", 12, 15, 10, 123, 1, 0, 0, 0, 1.5)
+        self.path.write_bytes(FAR + point + b"\x01\x00\xc9\x07x")
+        view = self.viewer
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 3)
+        tree = view.types
+        all_types = tree.currentItem()
+        far = tree.findItems("FAR", Qt.MatchFlag.MatchExactly)[0]
+        tree.setCurrentItem(far)
+        self.wait_for(lambda: view.model.rowCount() == 1)
+        viewport = tree.viewport()
+        self.addCleanup(QToolTip.hideText)
+        for column in (0, 1):
+            self.assertEqual(all_types.toolTip(column), "")
+            for name, expected in (
+                ("PTR", "PTR \u2014 Parametric Test Record\nStores one measurement from a parametric test on a part."),
+                ("201/7", "Unrecognized record type\nREC_TYP: 201, REC_SUB: 7"),
+            ):
+                item = tree.findItems(name, Qt.MatchFlag.MatchExactly)[0]
+                pos = tree.visualRect(tree.indexFromItem(item, column)).center()
+                event = QHelpEvent(QEvent.Type.ToolTip, pos, viewport.mapToGlobal(pos))
+                QApplication.sendEvent(viewport, event)
+                self.assertEqual(QToolTip.text(), expected)
+                self.assertEqual(tree.currentItem(), far)
+                self.assertEqual(view.model.query.kind, "FAR")
 
     def test_type_filter_and_file_context_preserve_record_numbers(self):
         view = self.viewer

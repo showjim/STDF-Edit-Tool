@@ -27,6 +27,9 @@ py -m venv .venv
 2. `Ctrl+G` jumps to an original record number, even when filtered.
 3. `Ctrl+F` searches values. Enable **Include field names** to find names like `SITE_NUM`.
 
+Hover over **Type** or **Count** in the left sidebar to see a record's full
+name and purpose. Unrecognized types show `REC_TYP` and `REC_SUB` instead.
+
 **Try it:** Open [demofile.stdf](sample_stdf/demofile.stdf), select **PTR**,
 check **Failures only** and click **Find**. Expect 108 matches. Narrow them
 by test, head, site, part ID or bin.
