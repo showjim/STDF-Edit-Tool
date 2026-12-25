@@ -20,6 +20,11 @@ the table. **Show in file** shows the surrounding records; use **Back** to
 return to the filter. **Go** (`Ctrl+G`) uses the original record number.
 Cancelling a scan leaves the records already indexed available to browse.
 
+Select a row to inspect its stored fields. Click a field to read or copy its
+full value. **Not stored** means the field is absent, not zero. The viewer
+does not fill in defaults from earlier records. Unknown records display as
+raw hex. A field decoding error is shown alongside the original bytes.
+
 Run `python -m unittest discover -s tests` to check the viewer and index.
 
 ## Original PyQt5 app

@@ -46,6 +46,12 @@ class ViewerTests(unittest.TestCase):
         view.types.setCurrentItem(ptr)
         self.wait_for(lambda: view.model.rowCount() == 54_123 and view.offset.text() == "Byte offset: 279")
         self.assertEqual(view.model.index(0, 0).data(), 12)
+        self.assertEqual(view.model.index(0, 2).data(), "1/0")
+        self.assertEqual(view.model.index(0, 3).data(), "1000")
+        self.wait_for(lambda: view.fields.rowCount() > 3)
+        test_number = view.fields.findItems("TEST_NUM", Qt.MatchFlag.MatchExactly)[0]
+        view.fields.setCurrentItem(test_number)
+        self.assertEqual(view.value.toPlainText(), "1000")
         view.context_button.click()
         self.wait_for(lambda: view.table.currentIndex().row() == 11 and view.model.index(11, 0).data() == 12)
         view.jump.setText("59890")
@@ -80,3 +86,5 @@ class ViewerTests(unittest.TestCase):
         view.table.selectRow(1)
         self.wait_for(lambda: "201/7" in view.title.text())
         self.assertEqual(view.offset.text(), "Byte offset: 6")
+        self.wait_for(lambda: view.fields.rowCount() == 4)
+        self.assertEqual(view.fields.item(3, 2).text(), "78")

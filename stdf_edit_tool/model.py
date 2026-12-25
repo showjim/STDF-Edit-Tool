@@ -11,6 +11,7 @@ from time import monotonic
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, Qt, QTimer, Signal, Slot
 
+from .fields import Field, FieldError, RecordRow, decode_fields
 from .index import RecordHeader, StdfFormatError, open_index
 
 
@@ -34,6 +35,7 @@ class Progress:
 class FileWorker(QObject):
     progress = Signal(object)
     page_ready = Signal(int, int, object)
+    fields_ready = Signal(int, object, str)
     failed = Signal(str)
 
     def __init__(self, path: Path, revision: int) -> None:
@@ -83,7 +85,7 @@ class FileWorker(QObject):
             return
         self._timer.start()
 
-    def _fail(self, exc: OSError) -> None:
+    def _fail(self, exc: OSError | StdfFormatError) -> None:
         self._timer.stop()
         self.failed.emit(str(exc))
 
@@ -139,23 +141,48 @@ class FileWorker(QObject):
                 headers = [self._index.record(number) for number, in _NUMBER.iter_unpack(raw)]
             else:
                 headers = self._index.headers(start + 1, count)
-        except OSError as exc:
+            rows = [self._summary(header) for header in headers]
+        except (OSError, StdfFormatError) as exc:
             self._fail(exc)
             return
-        self.page_ready.emit(revision, start, headers)
+        self.page_ready.emit(revision, start, rows)
+
+    def _summary(self, header: RecordHeader) -> RecordRow:
+        if header.name not in ("MIR", "PIR", "PRR", "PTR", "FTR", "MPR", "STR", "TSR", "HBR",
+                               "SBR", "SDR", "PCR", "PMR", "WIR", "WRR", "PSR", "BPS", "DTR"):
+            return RecordRow(header)
+        try:
+            fields = decode_fields(header.name, self._index.payload(header), self._index.cpu_type)
+        except FieldError as exc:
+            return RecordRow(header, description=str(exc), status="Error")
+        return RecordRow.from_fields(header, {field.name: field.value for field in fields})
+
+    @Slot(object)
+    def load_fields(self, header: RecordHeader) -> None:
+        try:
+            raw = self._index.payload(header)
+        except (OSError, StdfFormatError) as exc:
+            self._fail(exc)
+            return
+        try:
+            fields = decode_fields(header.name, raw, self._index.cpu_type)
+        except FieldError as exc:
+            self.fields_ready.emit(header.number, [Field("RAW_DATA", "raw", raw)], str(exc))
+        else:
+            self.fields_ready.emit(header.number, fields, "")
 
 
 class RecordTable(QAbstractTableModel):
     request_page = Signal(int, int, int)
     filter_changed = Signal(int, str)
-    columns = ("Record #", "Type", "Byte offset", "Length", "REC_TYP", "REC_SUB")
+    columns = ("Record #", "Type", "Head/Site", "Test #", "Name / ID", "Result / Bin", "P/F")
 
     def __init__(self, parent: QObject) -> None:
         super().__init__(parent)
         self.revision = 0
         self.kind = ""
         self._rows = 0
-        self._pages: OrderedDict[int, list[RecordHeader]] = OrderedDict()
+        self._pages: OrderedDict[int, list[RecordRow]] = OrderedDict()
         self._pending: set[int] = set()
 
     def reset_view(self, kind: str = "") -> None:
@@ -174,7 +201,7 @@ class RecordTable(QAbstractTableModel):
             self._rows = total
             self.endInsertRows()
 
-    def header_at(self, row: int) -> RecordHeader | None:
+    def row_at(self, row: int) -> RecordRow | None:
         if not 0 <= row < self._rows:
             return None
         start = row - row % _PAGE_SIZE
@@ -188,11 +215,11 @@ class RecordTable(QAbstractTableModel):
         return None
 
     @Slot(int, int, object)
-    def accept_page(self, revision: int, start: int, headers: list[RecordHeader]) -> None:
+    def accept_page(self, revision: int, start: int, rows: list[RecordRow]) -> None:
         if revision != self.revision:
             return
         self._pending.discard(start)
-        self._pages[start] = headers
+        self._pages[start] = rows
         if len(self._pages) > 12:
             self._pages.popitem(last=False)
         last = min(start + _PAGE_SIZE, self._rows) - 1
@@ -212,8 +239,8 @@ class RecordTable(QAbstractTableModel):
     def data(self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole):
         if role != Qt.ItemDataRole.DisplayRole or not index.isValid():
             return None
-        header = self.header_at(index.row())
-        if header is None:
+        row = self.row_at(index.row())
+        if row is None:
             return None
-        return (header.number, header.name, header.offset, header.rec_len,
-                header.rec_typ, header.rec_sub)[index.column()]
+        return (row.header.number, row.header.name, row.head_site, row.test,
+                row.description, row.result, row.status)[index.column()]

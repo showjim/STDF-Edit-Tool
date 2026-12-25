@@ -4,14 +4,15 @@ import argparse
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Qt, Slot
+from PySide6.QtCore import QThread, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QFrame, QHeaderView, QHBoxLayout,
-    QLabel, QLineEdit, QMainWindow, QProgressBar, QPushButton, QSplitter, QTableView,
+    QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableView,
     QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from .fields import Field
 from .index import RecordHeader
 from .model import FileWorker, Progress, RecordTable
 
@@ -23,6 +24,8 @@ def _label(text: str) -> QLabel:
 
 
 class Viewer(QMainWindow):
+    request_fields = Signal(object)
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("STDF Viewer")
@@ -83,9 +86,8 @@ class Viewer(QMainWindow):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.table.verticalHeader().hide()
-        self.table.setColumnWidth(0, 108)
-        self.table.setColumnWidth(1, 74)
-        self.table.setColumnWidth(2, 125)
+        for col, width in enumerate((85, 60, 78, 78, 140, 122, 72)):
+            self.table.setColumnWidth(col, width)
         self.table.selectionModel().currentRowChanged.connect(self._show_record)
         self.model.dataChanged.connect(self._show_record)
         panes.addWidget(self.table)
@@ -104,16 +106,27 @@ class Viewer(QMainWindow):
         self.fields.setColumnWidth(1, 58)
         self.fields.verticalHeader().hide()
         self.fields.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.fields.currentCellChanged.connect(self._show_value)
+        self.value = QPlainTextEdit()
+        self.value.setReadOnly(True)
+        self.value.setMaximumHeight(80)
+        self.value.setPlaceholderText("Select a field to see or copy its full value")
+        self.field_error = _label("")
+        self.field_error.setWordWrap(True)
+        self.field_error.hide()
         details.addWidget(self.title)
         details.addWidget(self.offset)
+        details.addWidget(self.field_error)
         details.addWidget(self.fields)
+        details.addWidget(self.value)
         details.addWidget(self.context_button)
         for view in (self.table, self.fields):
             view.setAlternatingRowColors(True)
             view.setShowGrid(False)
             view.setFrameShape(QFrame.Shape.NoFrame)
             view.verticalHeader().setDefaultSectionSize(26)
-            view.horizontalHeader().setStretchLastSection(True)
+        self.fields.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         panes.addWidget(panel)
         panes.setSizes([185, 650, 315])
         panes.setStretchFactor(1, 1)
@@ -179,7 +192,9 @@ class Viewer(QMainWindow):
         self.cancel.clicked.connect(worker.cancel)
         self.model.request_page.connect(worker.load_page)
         self.model.filter_changed.connect(worker.filter_type)
+        self.request_fields.connect(worker.load_fields)
         worker.page_ready.connect(self.model.accept_page)
+        worker.fields_ready.connect(self._populate_fields)
         worker.progress.connect(self._update_progress)
         worker.failed.connect(self._failed)
         self._thread.start()
@@ -302,23 +317,46 @@ class Viewer(QMainWindow):
 
     @Slot()
     def _show_record(self) -> None:
-        header = self.model.header_at(self.table.currentIndex().row())
+        row = self.model.row_at(self.table.currentIndex().row())
+        header = row.header if row else None
         if self._selected == header:
             return
         self._selected = header
         self.fields.setRowCount(0)
+        self.value.clear()
+        self.field_error.hide()
         if header is None:
             self.title.setText("Record details")
             self.offset.setText("Select a record")
             return
         self.title.setText(f"{header.name}   #{header.number:,}")
         self.offset.setText(f"Byte offset: {header.offset:,}")
-        rows = (("REC_LEN", "U*2", header.rec_len), ("REC_TYP", "U*1", header.rec_typ),
-                ("REC_SUB", "U*1", header.rec_sub))
+        self.request_fields.emit(header)
+
+    @Slot(int, object, str)
+    def _populate_fields(self, number: int, fields: list[Field], error: str) -> None:
+        header = self._selected
+        if self.sender() is not self._worker or header is None or number != header.number:
+            return
+        self.field_error.setText(error)
+        self.field_error.setVisible(bool(error))
+        rows = [Field("REC_LEN", "U2", header.rec_len), Field("REC_TYP", "U1", header.rec_typ),
+                Field("REC_SUB", "U1", header.rec_sub), *fields]
         self.fields.setRowCount(len(rows))
-        for row, values in enumerate(rows):
-            for col, value in enumerate(values):
-                self.fields.setItem(row, col, QTableWidgetItem(str(value)))
+        for row, field in enumerate(rows):
+            for col, value in enumerate((field.name, field.data_type, field.text)):
+                item = QTableWidgetItem(value)
+                if field.value is None:
+                    font = item.font()
+                    font.setItalic(True)
+                    item.setFont(font)
+                self.fields.setItem(row, col, item)
+        self.fields.scrollToTop()
+
+    @Slot()
+    def _show_value(self) -> None:
+        item = self.fields.item(self.fields.currentRow(), 2)
+        self.value.setPlainText(item.text() if item else "")
 
 
 def main() -> int:

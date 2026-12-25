@@ -33,8 +33,9 @@ the selected record in file order without losing the search.
   remain available and counts are partial. A complete scan means all bytes
   were accounted for, not that every field or record sequence is valid.
 - **Ready:** A worker owns the index and sends batches to a Qt 6 table
-  using PySide6 Essentials. The window requests pages of visible headers
-  and shows the selected record's length, type, subtype and byte offset.
+  using PySide6 Essentials. The table requests summaries for visible rows.
+  The [field decoder](../stdf_edit_tool/fields.py) reads the selected record
+  using the file's byte order. It shows stored values, not inherited defaults.
 
 ## Small steps and checks
 
@@ -43,8 +44,8 @@ the selected record in file order without losing the search.
 | Ready | Index uncompressed `.std` and `.stdf` files | Run the [index tests](../tests/test_stdf_index.py) as shown in the [README](../README.md#read-only-record-index). The demo has 59,890 records and 54,123 PTRs. Its first PTR is record 12 at byte 279. |
 | Ready | Read-only record table and type counts | Browse during indexing. Select PTR, jump to record 12 and verify its offset. Cancel a scan and check that counts are marked partial. |
 | Ready | Local pip installation | Build the source archive and wheel, check neither contains STDF samples, install the wheel and run `stdf-edit-tool` from outside the project. No public release yet. |
-| Next | Inspect fields on demand | Compare field names, types and values with known STDF V4 and V4-2007.1 examples. Distinguish missing fields from zero. |
-| Planned | Search and filter | Combine text, test number, head/site, part ID, bin and failure filters. Use **Show in file** and return to the same results. |
+| Ready | Inspect fields on demand | Demo record 12 has TEST_NUM 1000, head 1, site 0. Check missing versus zero, packed nibbles and scan array widths in [field tests](../tests/test_fields.py). |
+| Next | Search and filter | Combine text, test number, head/site, part ID, bin and failure filters. Use **Show in file** and return to the same results. |
 | Planned | Gzip input | Compare records with the uncompressed file. Check that temporary data stays outside synced folders and is removed on close or cancellation. |
 | Planned | Edit fields, add or delete records | Confirm entry into edit mode. Undo each operation. Block changes that would leave inconsistent records and explain the conflict. |
 | Planned | Save a verified copy | Review all changes, save to a new file and reopen it. Check intended edits, compare unchanged records byte for byte, including unknown types, and verify the original is untouched. |

@@ -61,7 +61,9 @@ class RecordIndex:
     def __init__(self, source: IO[bytes], entries: IO[bytes]) -> None:
         self._source = source
         self._entries = entries
-        self._header = _header_format(source.read(6))
+        far = source.read(6)
+        self._header = _header_format(far)
+        self.cpu_type = far[4]
         self.file_size = source.seek(0, SEEK_END)
         self.indexed_bytes = 0
         self._count = 0
@@ -105,6 +107,15 @@ class RecordIndex:
     def record(self, number: int) -> RecordHeader:
         """Look up a one-based record number in the original file order."""
         return self.headers(number, 1)[0]
+
+    def payload(self, header: RecordHeader) -> bytes:
+        """Read one body, without changing the next scan position."""
+        self._source.seek(header.offset)
+        raw = self._source.read(self._header.size + header.rec_len)
+        if (len(raw) != self._header.size + header.rec_len
+                or self._header.unpack_from(raw) != (header.rec_len, header.rec_typ, header.rec_sub)):
+            raise StdfFormatError(header.offset, "Record changed after indexing")
+        return raw[self._header.size:]
 
     def headers(self, first: int, count: int) -> list[RecordHeader]:
         """Read a contiguous page of indexed headers in one operation."""
