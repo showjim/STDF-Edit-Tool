@@ -56,6 +56,8 @@ class FileWorker(QObject):
         self.path = path
         self._resources = ExitStack()
         self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.timeout.connect(self._advance)
         self._cancelled = False
         self._error = ""
@@ -83,7 +85,7 @@ class FileWorker(QObject):
             self._fail(exc)
             return
         self._last_update = 0.0
-        self._timer.start()
+        self._timer.start(0)
 
     def _unpacking(self, read: int, size: int) -> None:
         # Queued slots cannot run until the gzip stream has finished opening.
@@ -113,7 +115,7 @@ class FileWorker(QObject):
         if keep_results and self._search and query in (Query(), self._search.query):
             # Context navigation changes the row mapping, not the search or its spool.
             self._showing_file = query == Query()
-            self._timer.start()
+            self._timer.start(0)
             return
         self._showing_file = False
         self._search = Search(query) if query != Query() else None
@@ -125,7 +127,7 @@ class FileWorker(QObject):
         except OSError as exc:
             self._fail(exc)
             return
-        self._timer.start()
+        self._timer.start(0)
 
     def _fail(self, exc: OSError | ValueError) -> None:
         self._timer.stop()
@@ -161,8 +163,9 @@ class FileWorker(QObject):
 
         filtering = search is not None and search.examined < len(index) and not self._search_cancelled
         done = final and not filtering
-        if done:
-            self._timer.stop()
+        if not done:
+            # Leave a gap after each batch for page requests and the GUI's Python callbacks.
+            self._timer.start(1)
         now = monotonic()
         if done or now - self._last_update >= 0.05:
             self._last_update = now
@@ -193,7 +196,12 @@ class FileWorker(QObject):
         except (OSError, StdfFormatError) as exc:
             self._fail(exc)
             return
+        self._allow_paint()
         self.page_ready.emit(revision, start, rows)
+
+    def _allow_paint(self) -> None:
+        if self._timer.isActive():
+            self._timer.start(16)  # Give a newly requested page or field list one frame to render.
 
     @Slot(object)
     def load_fields(self, header: RecordHeader) -> None:
@@ -202,6 +210,7 @@ class FileWorker(QObject):
         except (OSError, StdfFormatError) as exc:
             self._fail(exc)
             return
+        self._allow_paint()
         try:
             fields = decode_fields(header.name, raw, self._index.cpu_type)
         except FieldError as exc:

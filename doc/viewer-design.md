@@ -86,11 +86,16 @@ Measure from opening the file until the first rows are usable (target:
 at most 2 seconds) and peak app memory while indexing and browsing (target:
 under 512 MiB). These are not file size limits.
 
-The Windows viewer passed a local check with synthetic 1 KiB test records.
-The first displayed PTR and its fields took 0.30 s for 1 GiB and 0.40 s
-for 2.25 GiB. Peak process working set reached 90.5 MiB. These measurements
-cover opening, indexing and jumping to the last record, not full field
-searches or production files.
+Local Windows measurements with dense synthetic files (80 bytes per PTR):
+
+| Input | Records | First PTR and fields | Full scan, editing enabled | Peak working set |
+| --- | ---: | ---: | ---: | ---: |
+| 1 GiB | 13,421,572 | 0.30 s | 29.89 s | 93.6 MiB |
+| 2.25 GiB | 30,198,532 | 0.29 s | 97.69 s | 95.0 MiB |
+
+These are single runs, not guarantees for production files. The first
+measurement includes painting the table. The full scan includes computing
+the source fingerprint. Neither measures gzip decompression or text search.
 
 Measurement statistics can come later.
 

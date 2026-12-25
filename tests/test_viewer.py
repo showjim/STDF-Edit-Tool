@@ -137,9 +137,11 @@ class ViewerTests(unittest.TestCase):
 
     def test_cancel_leaves_a_browsable_prefix_and_reopening_resets_it(self):
         view = self.viewer
-        self.path.write_bytes(FAR + b"\x00\x00\x14\x14" * 1_000_000)
+        point = pack("<HBBIBBBBf", 12, 15, 10, 123, 1, 0, 0, 0, 1.5)
+        self.path.write_bytes(FAR + point * 1_000_000)
         view.open_path(self.path)
-        self.wait_for(lambda: view.model.rowCount() > 0)
+        self.wait_for(lambda: view.model.index(1, 5).data() == "1.5")
+        self.assertTrue(view.cancel.isVisible())
         view.cancel.click()
         self.wait_for(lambda: "Cancelled" in view.status.text())
         self.assertIn("Partial", view.status.text())
@@ -147,7 +149,7 @@ class ViewerTests(unittest.TestCase):
         self.assertLess(view.model.rowCount(), 1_000_001)
         view.jump.setText("2")
         view.go.click()
-        self.wait_for(lambda: "EPS" in view.title.text())
+        self.wait_for(lambda: "PTR" in view.title.text())
         view.open_path(DEMO)
         self.wait_for(lambda: view.model.rowCount() == 59_890 and "FAR" in view.title.text())
         self.assertNotIn("Partial", view.status.text())
