@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from stdf_viewer import Viewer
+from stdf_edit_tool.viewer import Viewer
 
 
 DEMO = Path(__file__).resolve().parents[1] / "sample_stdf" / "demofile.stdf"

@@ -5,12 +5,15 @@ is ready, what comes next and how to verify each step.
 
 ## Run the read-only viewer
 
-From the project directory in a Python virtual environment:
+From the project directory in a Python 3.10+ virtual environment:
 
 ```powershell
-python -m pip install -r requirements.txt
-python stdf_viewer.py .\sample_stdf\demofile.stdf
+python -m pip install .
+stdf-edit-tool
 ```
+
+For development, use `python -m pip install -e .` instead. The viewer also
+runs as `python -m stdf_edit_tool` with an optional STDF file path.
 
 Use **Open STDF** (`Ctrl+O`) for another file. Select a record type to filter
 the table. **Show in file** shows the surrounding records; use **Back** to
@@ -31,7 +34,7 @@ loading all test results into memory. It is independent of the existing GUI.
 
 ```python
 from pathlib import Path
-from stdf.stdf_index import open_index
+from stdf_edit_tool.index import open_index
 
 with open_index(Path("sample_stdf", "demofile.stdf")) as index:
     index.scan(12)  # Read the first 12 records.

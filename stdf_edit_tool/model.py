@@ -11,7 +11,7 @@ from time import monotonic
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, Qt, QTimer, Signal, Slot
 
-from stdf.stdf_index import RecordHeader, StdfFormatError, open_index
+from .index import RecordHeader, StdfFormatError, open_index
 
 
 _NUMBER = Struct("<Q")

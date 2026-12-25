@@ -1,4 +1,4 @@
-"""Incremental, read-only indexing of uncompressed STDF V4 files."""
+"""Incremental, read-only indexing of uncompressed STDF V4 and V4-2007.1 files."""
 
 from collections import Counter
 from collections.abc import Generator

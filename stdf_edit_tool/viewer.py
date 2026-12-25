@@ -12,8 +12,8 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from stdf.stdf_index import RecordHeader
-from viewer_model import FileWorker, Progress, RecordTable
+from .index import RecordHeader
+from .model import FileWorker, Progress, RecordTable
 
 
 def _label(text: str) -> QLabel:
@@ -26,7 +26,7 @@ class Viewer(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("STDF Viewer")
-        self.setWindowIcon(QIcon(str(Path(__file__).parent / "img" / "icon.ico")))
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.ico"))))
         self.resize(1180, 720)
         self._thread: QThread | None = None
         self._worker: FileWorker | None = None

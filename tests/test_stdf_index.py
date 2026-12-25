@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from stdf.stdf_index import StdfFormatError, open_index
+from stdf_edit_tool.index import StdfFormatError, open_index
 
 
 DEMO = Path(__file__).resolve().parents[1] / "sample_stdf" / "demofile.stdf"
