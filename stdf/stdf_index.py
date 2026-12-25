@@ -104,11 +104,20 @@ class RecordIndex:
 
     def record(self, number: int) -> RecordHeader:
         """Look up a one-based record number in the original file order."""
-        if not 1 <= number <= self._count:
-            raise IndexError(f"Record {number} is not in the {self._count} indexed records")
-        self._entries.seek((number - 1) * _ENTRY.size)
-        offset, length, rec_typ, rec_sub = _ENTRY.unpack(self._entries.read(_ENTRY.size))
-        return RecordHeader(number, offset, length, rec_typ, rec_sub)
+        return self.headers(number, 1)[0]
+
+    def headers(self, first: int, count: int) -> list[RecordHeader]:
+        """Read a contiguous page of indexed headers in one operation."""
+        if count < 1 or first < 1 or first + count - 1 > self._count:
+            raise IndexError(f"Requested records outside the {self._count} indexed records")
+        self._entries.seek((first - 1) * _ENTRY.size)
+        page = self._entries.read(count * _ENTRY.size)
+        if len(page) != count * _ENTRY.size:
+            raise OSError("Incomplete read from the temporary record index")
+        return [
+            RecordHeader(number, offset, length, rec_typ, rec_sub)
+            for number, (offset, length, rec_typ, rec_sub) in enumerate(_ENTRY.iter_unpack(page), first)
+        ]
 
 
 @contextmanager

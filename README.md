@@ -3,6 +3,24 @@
 See the [new viewer design and feature plan](doc/viewer-design.md) for what
 is ready, what comes next and how to verify each step.
 
+## Run the read-only viewer
+
+From the project directory in a Python virtual environment:
+
+```powershell
+python -m pip install -r requirements.txt
+python stdf_viewer.py .\sample_stdf\demofile.stdf
+```
+
+Use **Open STDF** (`Ctrl+O`) for another file. Select a record type to filter
+the table. **Show in file** shows the surrounding records; use **Back** to
+return to the filter. **Go** (`Ctrl+G`) uses the original record number.
+Cancelling a scan leaves the records already indexed available to browse.
+
+Run `python -m unittest discover -s tests` to check the viewer and index.
+
+## Original PyQt5 app
+
 The existing desktop app displays, splits, merges and edits STDF files.
 ![Tool Structure](/img/Screenshot_Tool_Structure.png "Tool Structure")
 

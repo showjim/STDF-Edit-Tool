@@ -32,29 +32,34 @@ the selected record in file order without losing the search.
   A truncated header or body stops the scan at that record. Earlier records
   remain available and counts are partial. A complete scan means all bytes
   were accounted for, not that every field or record sequence is valid.
-- **Planned:** A worker will own the index and send batches to a Qt 6
-  table using PySide6 Essentials. The window will request details for
-  visible rows and the selected record instead of loading every field.
+- **Ready:** A worker owns the index and sends batches to a Qt 6 table
+  using PySide6 Essentials. The window requests pages of visible headers
+  and shows the selected record's length, type, subtype and byte offset.
 
 ## Small steps and checks
 
 | Status | Feature | Independent check |
 | --- | --- | --- |
 | Ready | Index uncompressed `.std` and `.stdf` files | Run the [index tests](../tests/test_stdf_index.py) as shown in the [README](../README.md#read-only-record-index). The demo has 59,890 records and 54,123 PTRs. Its first PTR is record 12 at byte 279. |
-| Next | Read-only record table and type counts | Browse during indexing. Select PTR, jump to record 12 and verify its offset. Cancel a scan and check that counts are marked partial. |
-| Planned | Inspect fields on demand | Compare field names, types and values with known STDF V4 and V4-2007.1 examples. Distinguish missing fields from zero. |
+| Ready | Read-only record table and type counts | Browse during indexing. Select PTR, jump to record 12 and verify its offset. Cancel a scan and check that counts are marked partial. |
+| Next | Inspect fields on demand | Compare field names, types and values with known STDF V4 and V4-2007.1 examples. Distinguish missing fields from zero. |
 | Planned | Search and filter | Combine text, test number, head/site, part ID, bin and failure filters. Use **Show in file** and return to the same results. |
 | Planned | Gzip input | Compare records with the uncompressed file. Check that temporary data stays outside synced folders and is removed on close or cancellation. |
 | Planned | Edit fields, add or delete records | Confirm entry into edit mode. Undo each operation. Block changes that would leave inconsistent records and explain the conflict. |
 | Planned | Save a verified copy | Review all changes, save to a new file and reopen it. Check intended edits, compare unchanged records byte for byte, including unknown types, and verify the original is untouched. |
 | Planned | Portable Windows app | Open a file offline on a machine without Python, tester software or administrator rights. |
 
-## Performance targets, not yet verified
+## Performance checks
 
 On a local SSD, test an uncompressed 1 GiB file and one larger than 2 GiB.
 Measure from opening the file until the first rows are usable (target:
 at most 2 seconds) and peak app memory while indexing and browsing (target:
 under 512 MiB). These are not file size limits.
+
+The Windows header viewer passed a local check with synthetic 1 KiB records.
+First usable rows took 0.25 s for 1 GiB and 0.16 s for 2.25 GiB. Peak process
+working set stayed below 90 MiB. These measurements cover opening, indexing
+and jumping to the last record, not full field searches or production files.
 
 Measurement statistics can come later. Split and merge remain in the
 existing app for now.
