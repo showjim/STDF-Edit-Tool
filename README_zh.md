@@ -25,6 +25,8 @@ py -m venv .venv
 2. 按 `Ctrl+G` 直接跳转到指定的原始记录号，筛选状态下照样生效。
 3. 按 `Ctrl+F` 搜索字段值。勾上 **Include field names** 后，连字段名（比如 `SITE_NUM`）也能一并搜到。
 
+将鼠标悬停在左侧栏的 **Type** 或 **Count** 列上，即可查看该记录类型的英文全称和用途。未识别的类型会显示 `REC_TYP` 和 `REC_SUB`。
+
 **上手试试：** 打开仓库自带的 [demofile.stdf](sample_stdf/demofile.stdf)，选 **PTR**，勾选 **Failures only** 并点 **Find**，会筛出 108 条失效记录。之后可以按 test、head、site、part ID 或 bin 进一步缩小范围。
 
 ![按 leakage 筛选出 Site 2 上失效的 PTR 记录，同时保留原始记录号](img/find-failures.png)
