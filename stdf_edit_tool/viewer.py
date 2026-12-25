@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QFileDialog, QFrame, QHeaderView, QHBoxLayout,
+    QAbstractItemView, QApplication, QCheckBox, QFileDialog, QFrame, QHeaderView, QHBoxLayout,
     QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableView,
     QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -15,12 +15,77 @@ from PySide6.QtWidgets import (
 from .fields import Field
 from .index import RecordHeader
 from .model import FileWorker, Progress, RecordTable
+from .search import Query
 
 
 def _label(text: str) -> QLabel:
     label = QLabel(text)
     label.setTextFormat(Qt.TextFormat.PlainText)
     return label
+
+
+class SearchBar(QWidget):
+    apply = Signal()
+    clear = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        def box(label: str, width: int = 0) -> QLineEdit:
+            edit = QLineEdit()
+            edit.setAccessibleName(label)
+            edit.setPlaceholderText(label)
+            edit.setToolTip(label)
+            if width:
+                edit.setFixedWidth(width)
+            edit.returnPressed.connect(self.apply)
+            layout.addWidget(edit)
+            return edit
+
+        self.text = box("Search fields or values (Ctrl+F)")
+        self.text.setClearButtonEnabled(True)
+        self.test = box("Test #", 100)
+        self.head = box("Head", 55)
+        self.site = box("Site", 55)
+        self.part = box("Part ID", 115)
+        self.hard_bin = box("Hard bin", 73)
+        self.soft_bin = box("Soft bin", 73)
+        self.failures = QCheckBox("Failures only")
+        layout.addWidget(self.failures)
+        find = QPushButton("Find")
+        find.clicked.connect(self.apply)
+        layout.addWidget(find)
+        clear = QPushButton("Clear")
+        clear.clicked.connect(self.clear)
+        layout.addWidget(clear)
+
+    def query(self, kind: str) -> Query:
+        def number(edit: QLineEdit, maximum: int) -> int | None:
+            text = edit.text().strip()
+            if not text:
+                return None
+            if not text.isdecimal() or len(text) > 10 or int(text) > maximum:
+                edit.setFocus()
+                edit.selectAll()
+                raise ValueError(f"Enter {edit.placeholderText()} from 0 to {maximum}.")
+            return int(text)
+
+        return Query(
+            kind=kind, text=self.text.text().strip(), test=number(self.test, 4294967295),
+            head=number(self.head, 255), site=number(self.site, 255),
+            part_id=self.part.text().strip(), hard_bin=number(self.hard_bin, 65534),
+            soft_bin=number(self.soft_bin, 65534), failures=self.failures.isChecked(),
+        )
+
+    def display(self, query: Query) -> None:
+        self.text.setText(query.text)
+        self.part.setText(query.part_id)
+        self.failures.setChecked(query.failures)
+        for edit, number in ((self.test, query.test), (self.head, query.head), (self.site, query.site),
+                             (self.hard_bin, query.hard_bin), (self.soft_bin, query.soft_bin)):
+            edit.setText("" if number is None else str(number))
 
 
 class Viewer(QMainWindow):
@@ -35,7 +100,7 @@ class Viewer(QMainWindow):
         self._worker: FileWorker | None = None
         self._progress: Progress | None = None
         self._target_row: int | None = None
-        self._return_to: tuple[str, int] | None = None
+        self._return_to: tuple[Query, int] | None = None
         self._selected: RecordHeader | None = None
         self._items: dict[str, QTreeWidgetItem] = {}
 
@@ -68,6 +133,12 @@ class Viewer(QMainWindow):
         toolbar.addWidget(self.jump)
         toolbar.addWidget(self.go)
         layout.addLayout(toolbar)
+
+        self.search = SearchBar()
+        self.search.apply.connect(self._find)
+        self.search.clear.connect(self._clear_search)
+        self.addAction("Search", QKeySequence.StandardKey.Find, self.search.text.setFocus)
+        layout.addWidget(self.search)
 
         panes = QSplitter()
         self.types = QTreeWidget()
@@ -156,7 +227,8 @@ class Viewer(QMainWindow):
     def _set_navigation(self, available: bool) -> None:
         self.jump.setEnabled(available)
         self.go.setEnabled(available)
-        self.context_button.setEnabled(available and bool(self.model.kind or self._return_to))
+        self.search.setEnabled(available)
+        self.context_button.setEnabled(available and (self.model.query != Query() or self._return_to is not None))
 
     @Slot()
     def _choose_file(self) -> None:
@@ -172,6 +244,7 @@ class Viewer(QMainWindow):
         self.types.clear()
         self._items.clear()
         self.model.reset_view()
+        self.search.display(Query())
         self._show_record()
         self._set_navigation(False)
         self.context_button.setText("Show in file")
@@ -191,7 +264,7 @@ class Viewer(QMainWindow):
         self._thread.finished.connect(worker.deleteLater)
         self.cancel.clicked.connect(worker.cancel)
         self.model.request_page.connect(worker.load_page)
-        self.model.filter_changed.connect(worker.filter_type)
+        self.model.filter_changed.connect(worker.filter_records)
         self.request_fields.connect(worker.load_fields)
         worker.page_ready.connect(self.model.accept_page)
         worker.fields_ready.connect(self._populate_fields)
@@ -228,7 +301,7 @@ class Viewer(QMainWindow):
         if update.revision != self.model.revision:
             return
         self._progress = update
-        self._set_busy(not (update.complete or update.cancelled or update.error))
+        self._set_busy(update.filtering or not (update.complete or update.cancelled or update.error))
         self.progress.setValue(update.percent)
         self._set_navigation(update.scanned > 0)
         for name, count in {"": update.scanned, **update.counts}.items():
@@ -255,8 +328,14 @@ class Viewer(QMainWindow):
             state = "Cancelled. Partial counts"
         else:
             state = "Indexing"
-        if update.filtering:
-            state += " | Filtering"
+        if update.search_cancelled:
+            state += " | Search cancelled. Partial results"
+        elif update.filtering:
+            state += " | Searching"
+        elif not update.visible and update.scanned:
+            state += " | No matches"
+        if update.skipped:
+            state += f" | {update.skipped:,} decoding errors during search"
         self.status.setText(f"{state}  |  {update.scanned:,} records  |  {update.visible:,} shown")
 
     def _select_row(self, row: int) -> None:
@@ -279,7 +358,7 @@ class Viewer(QMainWindow):
             self._focus_jump()
             return
         row = int(text) - 1
-        if self.model.kind:
+        if self.model.query != Query():
             self._show_in_file(row)
         else:
             self._select_row(row)
@@ -291,27 +370,45 @@ class Viewer(QMainWindow):
         if not item:
             return
         kind = "" if item.text(0) == "All" else item.text(0)
-        if kind != self.model.kind:
-            self._return_to = None
-            self._change_view(kind, 0)
+        if kind != self.model.query.kind:
+            self._find()
 
-    def _change_view(self, kind: str, target: int) -> None:
+    @Slot()
+    def _find(self) -> None:
+        item = self.types.currentItem()
+        kind = item.text(0) if item and item.text(0) != "All" else ""
+        try:
+            query = self.search.query(kind)
+        except ValueError as exc:
+            self.types.setCurrentItem(self._items[self.model.query.kind])
+            self.status.setText(str(exc))
+            return
+        self._return_to = None
+        self._change_view(query, 0)
+
+    @Slot()
+    def _clear_search(self) -> None:
+        self._return_to = None
+        self._change_view(Query(), 0)
+
+    def _change_view(self, query: Query, target: int) -> None:
         self._target_row = target
-        self.model.reset_view(kind)
-        self.types.setCurrentItem(self._items[kind])
-        self.context_button.setText(f"Back to {self._return_to[0]}" if self._return_to else "Show in file")
+        self.model.reset_view(query)
+        self.types.setCurrentItem(self._items[query.kind])
+        self.search.display(query)
+        self.context_button.setText("Back to results" if self._return_to else "Show in file")
         self._show_record()
 
     def _show_in_file(self, row: int) -> None:
-        self._return_to = (self.model.kind, max(0, self.table.currentIndex().row()))
-        self._change_view("", row)
+        self._return_to = (self.model.query, max(0, self.table.currentIndex().row()))
+        self._change_view(Query(), row)
 
     @Slot()
     def _toggle_context(self) -> None:
         if self._return_to:
-            kind, row = self._return_to
+            query, row = self._return_to
             self._return_to = None
-            self._change_view(kind, row)
+            self._change_view(query, row)
         elif self._selected:
             self._show_in_file(self._selected.number - 1)
 

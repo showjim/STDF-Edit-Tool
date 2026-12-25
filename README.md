@@ -25,6 +25,14 @@ full value. **Not stored** means the field is absent, not zero. The viewer
 does not fill in defaults from earlier records. Unknown records display as
 raw hex. A field decoding error is shown alongside the original bytes.
 
+**Find** (`Ctrl+F`, then Enter) combines case-insensitive text with the
+selected type, test number, head, site, part ID, hard/soft bins and
+**Failures only**. Leave any box blank to match all values. Numeric filters
+and part IDs are exact. Part filters follow the matching PIR/PRR pair on
+each head and site, so you can find tests by their part's final bins.
+Aborted, unexecuted and unknown outcomes do not count as failures.
+The left panel always counts all indexed records. **Clear** removes filters.
+
 Run `python -m unittest discover -s tests` to check the viewer and index.
 
 ## Original PyQt5 app

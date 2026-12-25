@@ -1,7 +1,7 @@
 """Decode stored STDF V4 fields without borrowing bytes from the next record."""
 
 from dataclasses import dataclass
-from struct import unpack
+from struct import unpack, unpack_from
 from typing import NamedTuple
 
 from .index import RecordHeader
@@ -183,6 +183,17 @@ def verdict(values: dict[str, Value]) -> str:
             return "Unknown"
         return "Fail" if flags & 0x80 else "Pass"
     return ""
+
+
+def test_prefix(name: str, raw: bytes, cpu_type: int) -> dict[str, Value]:
+    """Search fixed test fields without decoding strings or scan arrays."""
+    # STR adds CONT_FLG before TEST_NUM and PSR_REF before TEST_FLG.
+    scan = name == "STR"
+    if len(raw) < (10 if scan else 7):
+        raise FieldError(f"{name}: incomplete test header")
+    fmt = ("<" if cpu_type != 1 else ">") + ("xIBB2xB" if scan else "IBBB")
+    test, head, site, flags = unpack_from(fmt, raw)
+    return {"TEST_NUM": test, "HEAD_NUM": head, "SITE_NUM": site, "TEST_FLG": flags}
 
 
 @dataclass(frozen=True, slots=True)

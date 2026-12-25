@@ -2,6 +2,7 @@ import os
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from struct import pack
 from tempfile import TemporaryDirectory
 from time import monotonic
 
@@ -88,3 +89,41 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(view.offset.text(), "Byte offset: 6")
         self.wait_for(lambda: view.fields.rowCount() == 4)
         self.assertEqual(view.fields.item(3, 2).text(), "78")
+
+    def test_combined_search_joins_each_test_to_its_own_site(self):
+        def record(typ, sub, data):
+            return pack("<HBB", len(data), typ, sub) + data
+
+        def test(site, flags):
+            return record(15, 10, pack("<IBBBBf", 42, 1, site, flags, 0, 2.5) + b"\x03VDD")
+
+        def part(site, part_id):
+            return record(5, 20, pack("<BBBHHHhhI", 1, site, 8, 2, 4, 5, 0, 0, 10) + b"\x01" + part_id)
+
+        self.path.write_bytes(
+            FAR + record(5, 10, b"\x01\x00") + record(5, 10, b"\x01\x01")
+            + test(0, 0x80) + test(1, 0x80) + test(0, 0xC0) + test(1, 0)
+            + part(1, b"B") + part(0, b"A")
+        )
+        view = self.viewer
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 9)
+        view.search.text.setText("vdd")
+        view.search.test.setText("42")
+        view.search.head.setText("1")
+        view.search.part.setText("A")
+        view.search.hard_bin.setText("4")
+        view.search.soft_bin.setText("5")
+        view.search.failures.setChecked(True)
+        QTest.keyClick(view.search.text, Qt.Key.Key_Return)
+        self.wait_for(lambda: view.model.rowCount() == 1 and view.model.index(0, 0).data() == 4)
+        self.assertEqual(view.model.index(0, 6).data(), "Fail")
+        view.context_button.click()
+        self.wait_for(lambda: view.table.currentIndex().row() == 3 and view.model.rowCount() == 9)
+        view.context_button.click()
+        self.wait_for(lambda: view.model.rowCount() == 1 and view.model.index(0, 0).data() == 4)
+        self.assertEqual(view.search.part.text(), "A")
+        view.search.site.setText("1")
+        QTest.keyClick(view.search.site, Qt.Key.Key_Return)
+        self.wait_for(lambda: "No matches" in view.status.text())
+        self.assertEqual(view.model.rowCount(), 0)

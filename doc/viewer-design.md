@@ -45,8 +45,8 @@ the selected record in file order without losing the search.
 | Ready | Read-only record table and type counts | Browse during indexing. Select PTR, jump to record 12 and verify its offset. Cancel a scan and check that counts are marked partial. |
 | Ready | Local pip installation | Build the source archive and wheel, check neither contains STDF samples, install the wheel and run `stdf-edit-tool` from outside the project. No public release yet. |
 | Ready | Inspect fields on demand | Demo record 12 has TEST_NUM 1000, head 1, site 0. Check missing versus zero, packed nibbles and scan array widths in [field tests](../tests/test_fields.py). |
-| Next | Search and filter | Combine text, test number, head/site, part ID, bin and failure filters. Use **Show in file** and return to the same results. |
-| Planned | Gzip input | Compare records with the uncompressed file. Check that temporary data stays outside synced folders and is removed on close or cancellation. |
+| Ready | Search and filter | On the demo, PTR plus **Failures only** returns 108 records. **Show in file** on the first match shows record 463. Check interleaved sites and **Back to results** in the [viewer tests](../tests/test_viewer.py). |
+| Next | Gzip input | Compare records with the uncompressed file. Check that temporary data stays outside synced folders and is removed on close or cancellation. |
 | Planned | Edit fields, add or delete records | Confirm entry into edit mode. Undo each operation. Block changes that would leave inconsistent records and explain the conflict. |
 | Planned | Save a verified copy | Review all changes, save to a new file and reopen it. Check intended edits, compare unchanged records byte for byte, including unknown types, and verify the original is untouched. |
 | Planned | Portable Windows app | Open a file offline on a machine without Python, tester software or administrator rights. |
