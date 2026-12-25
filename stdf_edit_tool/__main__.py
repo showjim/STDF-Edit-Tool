@@ -1,4 +1,4 @@
-from .viewer import main
+from stdf_edit_tool.viewer import main
 
 
 if __name__ == "__main__":

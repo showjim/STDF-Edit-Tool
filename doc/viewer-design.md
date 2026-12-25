@@ -4,7 +4,7 @@ An ATE engineer should be able to open a file, find a test and inspect its
 surrounding records without changing the file. The first statistics are
 counts by record type only.
 
-## Proposed window
+## Window
 
 ```text
 Open    [ Search records ... ]    Filters    Show in file    Go to #
@@ -49,7 +49,7 @@ the selected record in file order without losing the search.
 | Ready | Gzip input | Compare record counts, offsets and payloads with the plain file. Check that cancelling decompression, a bad archive and closing the file release temporary data. |
 | Ready | Text edits and copy verification in Python | [Edit tests](../tests/test_edits.py) check exact bytes after multiple changes, missing optional fields, blocked records, cancellation and no overwrite. |
 | Ready | Confirm, undo and save in the window | Decline editing, then enable it. Stage a deletion, undo it, edit a DTR and cancel the review. Confirm no file exists until the reviewed change is saved. |
-| Next | Portable Windows app | Open a file offline on a machine without Python, tester software or administrator rights. |
+| Built locally | Portable Windows app | With Python removed from PATH, the packaged executable opened all 59,890 demo records on Windows 11. A clean PC test without Python installed is still needed before distribution. |
 
 ## Editing scope
 
@@ -71,10 +71,32 @@ Measure from opening the file until the first rows are usable (target:
 at most 2 seconds) and peak app memory while indexing and browsing (target:
 under 512 MiB). These are not file size limits.
 
-The Windows header viewer passed a local check with synthetic 1 KiB records.
-First usable rows took 0.25 s for 1 GiB and 0.16 s for 2.25 GiB. Peak process
-working set stayed below 90 MiB. These measurements cover opening, indexing
-and jumping to the last record, not full field searches or production files.
+The Windows viewer passed a local check with synthetic 1 KiB test records.
+The first displayed PTR and its fields took 0.30 s for 1 GiB and 0.40 s
+for 2.25 GiB. Peak process working set reached 90.5 MiB. These measurements
+cover opening, indexing and jumping to the last record, not full field
+searches or production files.
 
 Measurement statistics can come later. Split and merge remain in the
 existing app for now.
+
+## Local builds
+
+The [package configuration](../pyproject.toml) defines the runtime
+dependency and the `stdf-edit-tool` command. The Windows bundler is optional.
+From the project root in a Windows virtual environment:
+
+```powershell
+python -m pip install -e ".[portable]" build
+python -m build
+$icon = (Resolve-Path .\stdf_edit_tool\icon.ico).Path
+python -m PyInstaller --onedir --windowed --noupx --name STDF-Edit-Tool `
+  --icon $icon --add-data "$icon;stdf_edit_tool" `
+  --copy-metadata PySide6-Essentials --copy-metadata shiboken6 `
+  --specpath build .\stdf_edit_tool\__main__.py
+```
+
+The wheel and source archive go into `dist`. Zip the whole
+`dist\STDF-Edit-Tool` directory for a portable Windows test. Check archive
+contents for test data and local files before sharing. These commands do
+not publish anything.
