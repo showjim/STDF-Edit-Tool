@@ -1,25 +1,18 @@
 # STDF Edit Tool
 
-Open an STDF file, find a failing test, and compare it with the records
-around it. You can also correct a description or add a note to a **new
-copy**. The original file stays read-only.
-
-Works offline with STDF V4 and V4-2007.1 records in `.std`, `.stdf` and
-gzip-compressed files.
+Inspect STDF V4 and V4-2007.1 files offline. Find failed tests and edit
+notes in a **new copy**. The original stays read-only.
 
 ![Record 13 selected: test 1100 failed on site 2. The panel on the right shows the stored result and flags.](img/viewer-overview.png)
 
-*In this training example, test 1100 passed on site 1 (record 12) and
-failed on site 2 (record 13). The screenshots use synthetic data.*
+*Synthetic example: test 1100 passed on site 1 and failed on site 2.*
 
 ## Start on Windows
 
-**Have the portable ZIP?** Extract the whole folder and double-click
-`STDF-Edit-Tool.exe`. Keep the `_internal` folder beside the executable.
-You do not need a separate Python installation.
+**Portable ZIP:** Extract the whole folder and run `STDF-Edit-Tool.exe`.
+Keep `_internal` beside it. No Python installation needed.
 
-**Have the source code?** With Python 3.11 or newer, open PowerShell in
-the project folder and run:
+**From source:** Run in PowerShell with Python 3.11 or newer:
 
 ```powershell
 py -m venv .venv
@@ -27,105 +20,38 @@ py -m venv .venv
 .\.venv\Scripts\stdf-edit-tool.exe
 ```
 
-## Open and inspect a file
+## Inspect and search
 
-1. Click **Open STDF** (`Ctrl+O`). You can browse while the viewer counts records.
-2. Select a record type on the **left**, or choose **All** for the original file order.
-3. Select a row in the **middle**. The **right** panel shows field names,
-   types and values. Click a field to read or copy its full value below the table.
+1. `Ctrl+O` opens `.std`, `.stdf` or `.gz`. Select a record to inspect its fields.
+2. `Ctrl+G` jumps to an original record number, even when filtered.
+3. `Ctrl+F` searches values. Enable **Include field names** to find names like `SITE_NUM`.
 
-**Try the included sample:** Open [demofile.stdf](sample_stdf/demofile.stdf),
-press `Ctrl+G`, enter `12` and press Enter. You should see a parametric test
-record (PTR) for test `1000`, head `1`, site `0`, at byte offset `279`.
-
-## Find failures on one site
-
-Select **PTR**, check **Failures only** and click **Find**. The included
-demo returns 108 matches. To narrow the results, enter a test name or site.
+**Try it:** Open [demofile.stdf](sample_stdf/demofile.stdf), select **PTR**,
+check **Failures only** and click **Find**. Expect 108 matches. Narrow them
+by test, head, site, part ID or bin.
 
 ![The leakage filter returns failed PTRs on site 2 and keeps their original record numbers.](img/find-failures.png)
 
 **Show in file** reveals nearby records. **Back to results** restores your
 selection without repeating the search. **Clear** removes all filters.
 
-| To find... | Use... |
-| --- | --- |
-| A value | `Ctrl+F` and enter text. Check **Include field names** to match names like `SITE_NUM` too. |
-| A specific test on one tester site | **Test #**, **Head** and **Site** together |
-| A device's tests by bin | **Part ID**, **Hard bin** or **Soft bin** |
-| Only confirmed failures | **Failures only**. Aborted, unexecuted and unknown outcomes are excluded. |
+**Not stored** means absent, not zero. Inherited units show their source.
+Partial scans and damaged gzip files are read-only. Recovered data is unverified.
 
-Leave unused boxes blank. The counts on the left cover the whole indexed
-file. The bottom bar tells you how many records match.
+## Edit a copy
 
-## Edit text without changing the original
-
-After indexing finishes, click **Enable editing** and confirm. Select a
-record, then choose the field and click **Edit text**.
-
-| Record | What you can change |
-| --- | --- |
-| MIR | Lot user text (`USER_TXT`) |
-| MRR or WRR | Lot or wafer descriptions (`USR_DESC`, `EXC_DESC`) |
-| PRR | Part description (`PART_TXT`) |
-| DTR | Datalog text (`TEXT_DAT`). You can also insert or delete a DTR. |
+After indexing, confirm **Enable editing**. Edit descriptions in MIR, MRR,
+WRR or PRR, or add, edit or delete a DTR note. Use up to 255 printable
+ASCII characters. Measurements, limits, IDs, bins and outcomes stay locked.
 
 ![Edit mode on DTR 5, with two pending changes, Undo and Review and save copy.](img/edit-text.png)
 
-Use **Add DTR after** to add a note after the selected record. Check the
-message before using **Delete DTR**: it may contain diagnostic information.
-Each field accepts up to 255 printable ASCII characters.
-
-The table still shows the original data. **Undo** removes the last pending
-action. Click **Review and save copy** to check the changes by record number.
+The table still shows the original. Use **Undo** or **Review and save copy**.
+Check DTRs for diagnostic messages before deleting them.
 
 ![Review showing the original and revised DTR text, a new note and the Save new copy button.](img/review-changes.png)
 
 Choose **Save new copy** and enter a new filename (`.gz` for compression).
 The viewer verifies the copy and never overwrites an existing file.
 
-**Protected:** Measurements, limits, identifiers, bins and pass/fail results
-cannot be edited. The viewer does not add an audit record automatically.
-
-## What a message means
-
-| Message | What to do |
-| --- | --- |
-| **Not stored** | The field is absent, not zero. For inherited units, see the source record above the fields. |
-| **Partial counts** | Indexing was cancelled or a record was cut short. You can inspect earlier records, but editing is disabled. |
-| **Unknown type** (for example `201/7`) | Select the record to inspect its raw bytes. Unknown records are preserved when saving. |
-| **Damaged gzip** | Recovered records are unverified and read-only. Get a fresh copy before editing. |
-
-<details>
-<summary>For developers: install, test and read the index from Python</summary>
-
-Use `python -m pip install -e .` for an editable install. Start with
-`python -m stdf_edit_tool` and an optional file path. Run
-`python -m unittest discover -s tests` to check the viewer and backend.
-
-See the [design and feature plan](doc/viewer-design.md) for verification
-steps and packaging instructions.
-
-## Read-only record index
-
-The Python backend indexes records without loading all test results into
-memory. It is independent of the GUI.
-
-```python
-from pathlib import Path
-from stdf_edit_tool.index import open_index
-
-with open_index(Path("sample_stdf", "demofile.stdf")) as index:
-    index.scan(12)  # Read the first 12 records.
-    print(index.record(12))  # First PTR, byte offset 279.
-    index.scan()  # Continue to the end.
-    print(len(index), index.counts["PTR"])  # 59890 54123
-```
-
-Record numbers start at 1 and byte offsets at 0. Unknown types are counted
-separately as `type/subtype`. A truncated header or body raises `StdfFormatError`
-at the record's starting offset. Catch it inside the `with` block to inspect
-the valid prefix. Counts are partial until `index.complete` is true. This
-checks record boundaries, not field values or record ordering.
-
-</details>
+[Developer guide: design, Python example, tests and builds](doc/viewer-design.md)

@@ -49,7 +49,7 @@ Text searches match values by default; field names are opt-in.
 
 | Status | Feature | Independent check |
 | --- | --- | --- |
-| Ready | Index uncompressed `.std` and `.stdf` files | Run the [index tests](../tests/test_stdf_index.py) as shown in the [README](../README.md#read-only-record-index). The demo has 59,890 records and 54,123 PTRs. Its first PTR is record 12 at byte 279. |
+| Ready | Index uncompressed `.std` and `.stdf` files | Run the [index tests](../tests/test_stdf_index.py) or the [Python example](#read-only-record-index). The demo has 59,890 records and 54,123 PTRs. Its first PTR is record 12 at byte 279. |
 | Ready | Read-only record table and type counts | Browse during indexing. Select PTR, jump to record 12 and verify its offset. Cancel a scan and check that counts are marked partial. |
 | Ready | Local pip installation | Build the source archive and wheel, check neither contains STDF samples, install the wheel and run `stdf-edit-tool` from outside the project. No public release yet. |
 | Ready | Inspect fields on demand | Demo record 12 has TEST_NUM 1000, head 1, site 0. Check missing versus zero, packed nibbles and scan array widths in [field tests](../tests/test_fields.py). |
@@ -98,6 +98,27 @@ measurement includes painting the table. The full scan includes computing
 the source fingerprint. Neither measures gzip decompression or text search.
 
 Measurement statistics can come later.
+
+## Read-only record index
+
+Use `python -m pip install -e .` for development. Run the app with
+`python -m stdf_edit_tool` and the tests with `python -m unittest discover -s tests`.
+
+```python
+from pathlib import Path
+from stdf_edit_tool.index import open_index
+
+with open_index(Path("sample_stdf", "demofile.stdf")) as index:
+    index.scan(12)
+    print(index.record(12))  # First PTR, byte offset 279.
+    index.scan()
+    print(len(index), index.counts["PTR"])  # 59890 54123
+```
+
+Unknown types are counted as `type/subtype` and shown as raw bytes.
+Catch `StdfFormatError` inside the `with` block to inspect a partial scan.
+Counts are partial until `index.complete` is true. Offsets refer to
+uncompressed bytes, even for gzip input.
 
 ## Local builds
 
