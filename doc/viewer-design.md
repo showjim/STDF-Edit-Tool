@@ -1,0 +1,60 @@
+# STDF viewer design and feature plan
+
+An ATE engineer should be able to open a file, find a test and inspect its
+surrounding records without changing the file. The first statistics are
+counts by record type only.
+
+## Proposed window
+
+```text
+Open    [ Search records ... ]    Filters    Show in file    Go to #
+----------------------------------------------------------------------
+Type   Count  | #   Type  Head/Site  Test  Name  Result  P/F | Fields
+All   59,890  | 12  PTR   ...        ...   ...   ...     ... | Offset: 279
+PTR   54,123  | ...                                          | Name Type Value
+----------------------------------------------------------------------
+Records scanned                  Progress                    Cancel
+```
+
+Select a type on the left to filter the middle table. Select one record
+to see its fields on the right. Record numbers start at 1 and stay the
+same when filtered. Byte offsets start at 0. **Show in file** returns to
+the selected record in file order without losing the search.
+
+## How it works
+
+- **Ready:** The [Python index](../stdf/stdf_index.py) checks the first
+  File Attributes Record (FAR) for STDF V4 and byte order. It scans headers
+  in batches and skips the bodies. Each index entry holds a 64-bit offset,
+  length, type and subtype. Above 8 MiB the index moves to a temporary file
+  that closes with the index. It stores no measurement values.
+- **Incomplete files:** Unknown types keep their numeric type/subtype.
+  A truncated header or body stops the scan at that record. Earlier records
+  remain available and counts are partial. A complete scan means all bytes
+  were accounted for, not that every field or record sequence is valid.
+- **Planned:** A worker will own the index and send batches to a Qt 6
+  table using PySide6 Essentials. The window will request details for
+  visible rows and the selected record instead of loading every field.
+
+## Small steps and checks
+
+| Status | Feature | Independent check |
+| --- | --- | --- |
+| Ready | Index uncompressed `.std` and `.stdf` files | Run the [index tests](../tests/test_stdf_index.py) as shown in the [README](../README.md#read-only-record-index). The demo has 59,890 records and 54,123 PTRs. Its first PTR is record 12 at byte 279. |
+| Next | Read-only record table and type counts | Browse during indexing. Select PTR, jump to record 12 and verify its offset. Cancel a scan and check that counts are marked partial. |
+| Planned | Inspect fields on demand | Compare field names, types and values with known STDF V4 and V4-2007.1 examples. Distinguish missing fields from zero. |
+| Planned | Search and filter | Combine text, test number, head/site, part ID, bin and failure filters. Use **Show in file** and return to the same results. |
+| Planned | Gzip input | Compare records with the uncompressed file. Check that temporary data stays outside synced folders and is removed on close or cancellation. |
+| Planned | Edit fields, add or delete records | Confirm entry into edit mode. Undo each operation. Block changes that would leave inconsistent records and explain the conflict. |
+| Planned | Save a verified copy | Review all changes, save to a new file and reopen it. Check intended edits, compare unchanged records byte for byte, including unknown types, and verify the original is untouched. |
+| Planned | Portable Windows app | Open a file offline on a machine without Python, tester software or administrator rights. |
+
+## Performance targets, not yet verified
+
+On a local SSD, test an uncompressed 1 GiB file and one larger than 2 GiB.
+Measure from opening the file until the first rows are usable (target:
+at most 2 seconds) and peak app memory while indexing and browsing (target:
+under 512 MiB). These are not file size limits.
+
+Measurement statistics can come later. Split and merge remain in the
+existing app for now.

@@ -1,3 +1,31 @@
 # STDF Edit Tool
-Show SDTF as table, and support to split/merge/edit STDF file. 
+
+See the [new viewer design and feature plan](doc/viewer-design.md) for what
+is ready, what comes next and how to verify each step.
+
+The existing desktop app displays, splits, merges and edits STDF files.
 ![Tool Structure](/img/Screenshot_Tool_Structure.png "Tool Structure")
+
+## Read-only record index
+
+The new Python backend indexes uncompressed `.std` and `.stdf` files without
+loading all test results into memory. It is independent of the existing GUI.
+
+```python
+from pathlib import Path
+from stdf.stdf_index import open_index
+
+with open_index(Path("sample_stdf", "demofile.stdf")) as index:
+    index.scan(12)  # Read the first 12 records.
+    print(index.record(12))  # First PTR, byte offset 279.
+    index.scan()  # Continue to the end.
+    print(len(index), index.counts["PTR"])  # 59890 54123
+```
+
+Record numbers start at 1 and byte offsets at 0. Unknown types are counted
+separately as `type/subtype`. A truncated header or body raises `StdfFormatError`
+at the record's starting offset. Catch it inside the `with` block to inspect
+the valid prefix. Counts are partial until `index.complete` is true. This
+checks record boundaries, not field values or record ordering.
+
+Run `python -m unittest discover -s tests -p test_stdf_index.py` to check the index.
