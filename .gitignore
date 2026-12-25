@@ -1,0 +1,17 @@
+.idea/
+.vscode/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Keep private inputs and local reference documents out of commits.
+projects/
+*.[sS][tT][dD]
+*.[sS][tT][dD][fF]
+*.[sS][tT][dD].[gG][zZ]
+*.[sS][tT][dD][fF].[gG][zZ]
+doc/*.[pP][dD][fF]
+.stdf-*

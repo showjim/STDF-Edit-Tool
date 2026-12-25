@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "stdf-edit-tool"
+dynamic = ["version"]
+description = "An offline desktop viewer and text editor for STDF V4 and V4-2007.1 test records"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["PySide6-Essentials>=6.9,<7"]
+
+[project.optional-dependencies]
+portable = ["pyinstaller>=6.16,<7; sys_platform == 'win32'"]
+
+[project.gui-scripts]
+stdf-edit-tool = "stdf_edit_tool.viewer:main"
+
+[tool.hatch.version]
+path = "stdf_edit_tool/__init__.py"
+
+[tool.hatch.build]
+include = ["/stdf_edit_tool/*.py", "/stdf_edit_tool/icon.ico"]

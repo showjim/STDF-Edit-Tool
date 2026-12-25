@@ -1,0 +1,536 @@
+"""Desktop viewer and text editor for STDF V4 files."""
+
+import argparse
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QThread, Qt, Signal, Slot
+from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence
+from PySide6.QtWidgets import (
+    QAbstractItemView, QApplication, QCheckBox, QFileDialog, QFrame, QHeaderView, QHBoxLayout,
+    QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableView,
+    QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+)
+
+from . import __version__
+from .editor import EditBar
+from .fields import Field
+from .index import FILE_FILTER, RecordHeader
+from .model import FileWorker, Progress, RecordTable
+from .search import Query
+
+
+_WINDOW_TITLE = f"STDF Viewer v{__version__}"
+
+
+def _label(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    return label
+
+
+class SearchBar(QWidget):
+    apply = Signal()
+    clear = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        def box(label: str, width: int = 0) -> QLineEdit:
+            edit = QLineEdit()
+            edit.setAccessibleName(label)
+            edit.setPlaceholderText(label)
+            edit.setToolTip(label)
+            if width:
+                edit.setFixedWidth(width)
+            edit.returnPressed.connect(self.apply)
+            layout.addWidget(edit)
+            return edit
+
+        self.text = box("Search values (Ctrl+F)")
+        self.text.setClearButtonEnabled(True)
+        self.include_names = QCheckBox("Include field names")
+        layout.addWidget(self.include_names)
+        self.test = box("Test #", 100)
+        self.head = box("Head", 55)
+        self.site = box("Site", 55)
+        self.part = box("Part ID", 115)
+        self.hard_bin = box("Hard bin", 73)
+        self.soft_bin = box("Soft bin", 73)
+        self.failures = QCheckBox("Failures only")
+        layout.addWidget(self.failures)
+        find = QPushButton("Find")
+        find.clicked.connect(self.apply)
+        layout.addWidget(find)
+        clear = QPushButton("Clear")
+        clear.clicked.connect(self.clear)
+        layout.addWidget(clear)
+
+    def query(self, kind: str) -> Query:
+        def number(edit: QLineEdit, maximum: int) -> int | None:
+            text = edit.text().strip()
+            if not text:
+                return None
+            if not text.isdecimal() or len(text) > 10 or int(text) > maximum:
+                edit.setFocus()
+                edit.selectAll()
+                raise ValueError(f"Enter {edit.placeholderText()} from 0 to {maximum}.")
+            return int(text)
+
+        return Query(
+            kind=kind, text=self.text.text().strip(), test=number(self.test, 4294967295),
+            head=number(self.head, 255), site=number(self.site, 255),
+            part_id=self.part.text().strip(), hard_bin=number(self.hard_bin, 65534),
+            soft_bin=number(self.soft_bin, 65534), failures=self.failures.isChecked(),
+            include_names=self.include_names.isChecked() and bool(self.text.text().strip()),
+        )
+
+    def display(self, query: Query) -> None:
+        self.text.setText(query.text)
+        self.include_names.setChecked(query.include_names)
+        self.part.setText(query.part_id)
+        self.failures.setChecked(query.failures)
+        for edit, number in ((self.test, query.test), (self.head, query.head), (self.site, query.site),
+                             (self.hard_bin, query.hard_bin), (self.soft_bin, query.soft_bin)):
+            edit.setText("" if number is None else str(number))
+
+
+class Viewer(QMainWindow):
+    request_fields = Signal(object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle(_WINDOW_TITLE)
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.ico"))))
+        self.resize(1180, 720)
+        self._thread: QThread | None = None
+        self._worker: FileWorker | None = None
+        self._progress: Progress | None = None
+        self._target_row: int | None = None
+        self._return_to: tuple[Query, int] | None = None
+        self._selected: RecordHeader | None = None
+        self._items: dict[str, QTreeWidgetItem] = {}
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(10)
+        toolbar = QHBoxLayout()
+        self.open_button = QPushButton("Open STDF")
+        self.open_button.setShortcut(QKeySequence.StandardKey.Open)
+        self.open_button.setToolTip("Open an STDF file (Ctrl+O)")
+        self.open_button.clicked.connect(self._choose_file)
+        self.file_name = QLineEdit()
+        self.file_name.setReadOnly(True)
+        self.file_name.setPlaceholderText("Open a file to browse its records")
+        self.file_name.setFrame(False)
+        self.jump = QLineEdit()
+        self.jump.setPlaceholderText("Record #")
+        self.jump.setAccessibleName("Record number")
+        self.jump.setMaximumWidth(105)
+        self.jump.returnPressed.connect(self._go_to)
+        self.go = QPushButton("Go")
+        self.go.clicked.connect(self._go_to)
+        self.addAction("Go to record", QKeySequence("Ctrl+G"), self._focus_jump)
+        toolbar.addWidget(self.open_button)
+        toolbar.addWidget(self.file_name, 1)
+        self.editor = EditBar()
+        self.editor.busy_changed.connect(self._edit_busy)
+        toolbar.addWidget(self.editor.mode)
+        toolbar.addSpacing(18)
+        toolbar.addWidget(self.jump)
+        toolbar.addWidget(self.go)
+        layout.addLayout(toolbar)
+
+        self.recovery_warning = _label("")
+        self.recovery_warning.setWordWrap(True)
+        self.recovery_warning.setStyleSheet("background: #fff2c2; color: #603900; padding: 6px;")
+        self.recovery_warning.hide()
+        layout.addWidget(self.recovery_warning)
+
+        self.search = SearchBar()
+        self.search.apply.connect(self._find)
+        self.search.clear.connect(self._clear_search)
+        self.addAction("Search", QKeySequence.StandardKey.Find, self.search.text.setFocus)
+        layout.addWidget(self.search)
+        layout.addWidget(self.editor)
+
+        panes = QSplitter()
+        self.types = QTreeWidget()
+        self.types.setHeaderLabels(["Type", "Count"])
+        self.types.setRootIsDecorated(False)
+        self.types.setUniformRowHeights(True)
+        self.types.setMinimumWidth(160)
+        self.types.setColumnWidth(0, 85)
+        self.types.currentItemChanged.connect(self._choose_type)
+        panes.addWidget(self.types)
+
+        self.model = RecordTable(self)
+        self.table = QTableView()
+        self.table.setModel(self.model)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.table.verticalHeader().hide()
+        for col, width in enumerate((85, 60, 78, 78, 140, 122, 72)):
+            self.table.setColumnWidth(col, width)
+        self.table.selectionModel().currentRowChanged.connect(self._show_record)
+        self.model.dataChanged.connect(self._show_record)
+        panes.addWidget(self.table)
+
+        panel = QWidget()
+        details = QVBoxLayout(panel)
+        details.setContentsMargins(0, 0, 0, 0)
+        self.title = _label("Record details")
+        self.title.setStyleSheet("font-size: 15px; font-weight: 600")
+        self.offset = _label("Select a record")
+        self.unit_note = _label("")
+        self.unit_note.setWordWrap(True)
+        self.unit_note.hide()
+        self.context_button = QPushButton("Show in file")
+        self.context_button.clicked.connect(self._toggle_context)
+        self.fields = QTableWidget(0, 3)
+        self.fields.setHorizontalHeaderLabels(["Field", "Type", "Value"])
+        self.fields.setColumnWidth(0, 110)
+        self.fields.setColumnWidth(1, 58)
+        self.fields.verticalHeader().hide()
+        self.fields.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.fields.currentCellChanged.connect(self._show_value)
+        self.value = QPlainTextEdit()
+        self.value.setReadOnly(True)
+        self.value.setMaximumHeight(80)
+        self.value.setPlaceholderText("Select a field to see or copy its full value")
+        self.field_error = _label("")
+        self.field_error.setWordWrap(True)
+        self.field_error.hide()
+        details.addWidget(self.title)
+        details.addWidget(self.offset)
+        details.addWidget(self.unit_note)
+        details.addWidget(self.field_error)
+        details.addWidget(self.fields)
+        details.addWidget(self.value)
+        details.addWidget(self.context_button)
+        for view in (self.table, self.fields):
+            view.setAlternatingRowColors(True)
+            view.setShowGrid(False)
+            view.setFrameShape(QFrame.Shape.NoFrame)
+            view.verticalHeader().setDefaultSectionSize(26)
+        self.fields.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        panes.addWidget(panel)
+        panes.setSizes([185, 650, 315])
+        panes.setStretchFactor(1, 1)
+        layout.addWidget(panes, 1)
+
+        footer = QHBoxLayout()
+        self.status = _label("Ready")
+        self.status.setWordWrap(True)
+        self.progress = QProgressBar()
+        self.progress.setFixedWidth(150)
+        self.cancel = QPushButton("Cancel")
+        self.cancel.clicked.connect(self._interrupt)
+        footer.addWidget(self.status, 1)
+        footer.addWidget(self.progress)
+        footer.addWidget(self.cancel)
+        layout.addLayout(footer)
+        self.open_button.setStyleSheet(
+            "QPushButton { background: #1756a1; color: white; border-radius: 4px; padding: 7px 14px; }"
+            "QPushButton:hover { background: #246cc2; }"
+        )
+        self._set_busy(False)
+        self._set_navigation(False)
+
+    def _set_busy(self, busy: bool) -> None:
+        self.cancel.setVisible(busy)
+        self.progress.setVisible(busy)
+
+    def _set_navigation(self, available: bool) -> None:
+        self.jump.setEnabled(available)
+        self.go.setEnabled(available)
+        self.search.setEnabled(available)
+        self.context_button.setEnabled(available and (self.model.query != Query() or self._return_to is not None))
+
+    @Slot(bool)
+    def _edit_busy(self, busy: bool) -> None:
+        self.open_button.setDisabled(busy)
+        self.types.setDisabled(busy)
+        self.table.setDisabled(busy)
+        self._set_navigation(not busy)
+
+    @Slot()
+    def _choose_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Open STDF", "", FILE_FILTER)
+        if path:
+            self.open_path(Path(path))
+
+    def open_path(self, path: Path) -> None:
+        if not self.editor.can_leave():
+            return
+        self._stop_worker()
+        self._progress = None
+        self._return_to = None
+        self._target_row = None
+        self.types.clear()
+        self._items.clear()
+        self.model.reset_view()
+        self.search.display(Query())
+        self.recovery_warning.hide()
+        self._show_record()
+        self._set_navigation(False)
+        self.context_button.setText("Show in file")
+        self.file_name.setText(path.name)
+        self.file_name.setCursorPosition(0)
+        self.setWindowTitle(f"{path.name} - {_WINDOW_TITLE}")
+        self.jump.clear()
+        self._set_busy(True)
+        self.progress.setValue(0)
+        self.status.setText("Opening file...")
+
+        self._thread = QThread(self)
+        worker = self._worker = FileWorker(path, self.model.revision)
+        self.editor.bind(worker)
+        worker.moveToThread(self._thread)
+        self._thread.started.connect(worker.start)
+        self._thread.finished.connect(worker.close)
+        self._thread.finished.connect(worker.deleteLater)
+        self.cancel.clicked.connect(worker.cancel)
+        self.model.request_page.connect(worker.load_page)
+        self.model.filter_changed.connect(worker.filter_records)
+        self.request_fields.connect(worker.load_fields)
+        worker.page_ready.connect(self.model.accept_page)
+        worker.fields_ready.connect(self._populate_fields)
+        worker.progress.connect(self._update_progress)
+        worker.unpacking.connect(self._unpacking)
+        worker.stopped.connect(self._stopped)
+        self._thread.start()
+
+    @Slot(int)
+    def _unpacking(self, percent: int) -> None:
+        if self.sender() is self._worker:
+            self.status.setText("Decompressing STDF...")
+            self.progress.setValue(percent)
+
+    @Slot()
+    def _interrupt(self) -> None:
+        if self._thread is not None:
+            self._thread.requestInterruption()
+
+    def _stop_worker(self) -> None:
+        self.editor.set_available(False)
+        if self._thread is not None:
+            self._interrupt()
+            self._thread.quit()
+            self._thread.wait()
+            self._thread.deleteLater()
+            self._thread = None
+            self._worker = None
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if not self.editor.can_leave():
+            event.ignore()
+            return
+        self._stop_worker()
+        super().closeEvent(event)
+
+    @Slot(str)
+    def _stopped(self, message: str) -> None:
+        if self.sender() is not self._worker:
+            return
+        self._stop_worker()
+        self._set_busy(False)
+        self._set_navigation(False)
+        self.types.clear()
+        self.model.reset_view()
+        self._show_record()
+        self.status.setText(message)
+
+    @Slot(object)
+    def _update_progress(self, update: Progress) -> None:
+        if update.revision != self.model.revision:
+            return
+        self._progress = update
+        self._set_busy(update.filtering or not (update.complete or update.cancelled or update.error))
+        self.progress.setValue(update.percent)
+        self._set_navigation(update.scanned > 0)
+        self.recovery_warning.setText(update.recovery_warning)
+        self.recovery_warning.setVisible(bool(update.recovery_warning))
+        self.editor.set_available(update.complete and not update.filtering, update.recovery_warning or update.edit_issue)
+        for name, count in {"": update.scanned, **update.counts}.items():
+            if name not in self._items:
+                item = QTreeWidgetItem([name or "All"])
+                item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self._items[name] = item
+                self.types.addTopLevelItem(item)
+            self._items[name].setText(1, f"{count:,}")
+        if not self.types.currentItem():
+            self.types.setCurrentItem(self._items[""])
+        self.model.append_to(update.visible)
+        if self._target_row is not None and self._target_row < update.visible:
+            self._select_row(self._target_row)
+            self._target_row = None
+        elif not self.table.currentIndex().isValid() and update.visible:
+            self._select_row(0)
+
+        if update.error:
+            state = f"{update.error}. Partial counts"
+        elif update.complete:
+            state = "Complete"
+        elif update.cancelled:
+            state = "Cancelled. Partial counts"
+        else:
+            state = "Indexing"
+        if update.search_cancelled:
+            state += " | Search cancelled. Partial results"
+        elif update.filtering:
+            state += " | Searching"
+        elif not update.visible and update.scanned:
+            state += " | No matches"
+        if update.skipped:
+            state += f" | {update.skipped:,} decoding errors during search"
+        self.status.setText(f"{state}  |  {update.scanned:,} records  |  {update.visible:,} shown")
+
+    def _select_row(self, row: int) -> None:
+        target = self.model.index(row, 0)
+        self.table.setCurrentIndex(target)
+        self.table.scrollTo(target, QAbstractItemView.ScrollHint.PositionAtCenter)
+
+    @Slot()
+    def _focus_jump(self) -> None:
+        self.jump.setFocus()
+        self.jump.selectAll()
+
+    @Slot()
+    def _go_to(self) -> None:
+        if not self._progress:
+            return
+        text = self.jump.text().strip()
+        if not text.isdecimal() or len(text) > 10 or not 1 <= int(text) <= self._progress.scanned:
+            self.status.setText(f"Enter a record number from 1 to {self._progress.scanned:,}.")
+            self._focus_jump()
+            return
+        row = int(text) - 1
+        if self.model.query != Query():
+            self._show_in_file(row)
+        else:
+            self._select_row(row)
+        self.table.setFocus()
+
+    @Slot()
+    def _choose_type(self) -> None:
+        item = self.types.currentItem()
+        if not item:
+            return
+        kind = "" if item.text(0) == "All" else item.text(0)
+        if kind != self.model.query.kind:
+            self._find()
+
+    @Slot()
+    def _find(self) -> None:
+        item = self.types.currentItem()
+        kind = item.text(0) if item and item.text(0) != "All" else ""
+        try:
+            query = self.search.query(kind)
+        except ValueError as exc:
+            self.types.setCurrentItem(self._items[self.model.query.kind])
+            self.status.setText(str(exc))
+            return
+        self._return_to = None
+        self._change_view(query, 0)
+
+    @Slot()
+    def _clear_search(self) -> None:
+        self._return_to = None
+        self._change_view(Query(), 0)
+
+    def _change_view(self, query: Query, target: int, *, keep_results: bool = False) -> None:
+        self._target_row = target
+        self.model.reset_view(query, keep_results=keep_results)
+        self.types.setCurrentItem(self._items[query.kind])
+        self.search.display(query)
+        self.context_button.setText("Back to results" if self._return_to else "Show in file")
+        self._show_record()
+
+    def _show_in_file(self, row: int) -> None:
+        self._return_to = (self.model.query, max(0, self.table.currentIndex().row()))
+        self._change_view(Query(), row, keep_results=True)
+
+    @Slot()
+    def _toggle_context(self) -> None:
+        if self._return_to:
+            query, row = self._return_to
+            self._return_to = None
+            self._change_view(query, row, keep_results=True)
+        elif self._selected:
+            self._show_in_file(self._selected.number - 1)
+
+    @Slot()
+    def _show_record(self) -> None:
+        row = self.model.row_at(self.table.currentIndex().row())
+        header = row.header if row else None
+        if self._selected == header:
+            return
+        self._selected = header
+        self.fields.setRowCount(0)
+        self.editor.select(None, [])
+        self.value.clear()
+        self.field_error.hide()
+        self.unit_note.hide()
+        if header is None:
+            self.title.setText("Record details")
+            self.offset.setText("Select a record")
+            return
+        self.title.setText(f"{header.name}   #{header.number:,}")
+        self.offset.setText(f"Byte offset: {header.offset:,}")
+        if row and row.inherited_unit:
+            unit, number = row.inherited_unit
+            self.unit_note.setText(f"Unit: {unit} (inherited from {header.name} #{number:,})")
+            self.unit_note.show()
+        self.request_fields.emit(header)
+
+    @Slot(int, object, str)
+    def _populate_fields(self, number: int, fields: list[Field], error: str) -> None:
+        header = self._selected
+        if self.sender() is not self._worker or header is None or number != header.number:
+            return
+        self.field_error.setText(error)
+        self.field_error.setVisible(bool(error))
+        self.editor.select(header if not error else None, fields)
+        rows = [Field("REC_LEN", "U2", header.rec_len), Field("REC_TYP", "U1", header.rec_typ),
+                Field("REC_SUB", "U1", header.rec_sub), *fields]
+        self.fields.setRowCount(len(rows))
+        for row, field in enumerate(rows):
+            for col, value in enumerate((field.name, field.data_type, field.text)):
+                item = QTableWidgetItem(value)
+                if field.value is None:
+                    font = item.font()
+                    font.setItalic(True)
+                    item.setFont(font)
+                self.fields.setItem(row, col, item)
+        self.fields.scrollToTop()
+
+    @Slot()
+    def _show_value(self) -> None:
+        item = self.fields.item(self.fields.currentRow(), 2)
+        self.value.setPlainText(item.text() if item else "")
+        field = self.fields.item(self.fields.currentRow(), 0)
+        if field:
+            self.editor.field.setCurrentText(field.text())
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    parser = argparse.ArgumentParser(description="Browse STDF records and edit text in a verified copy.")
+    parser.add_argument("file", nargs="?", type=Path)
+    args = parser.parse_args(app.arguments()[1:])
+    window = Viewer()
+    window.show()
+    if args.file:
+        window.open_path(args.file)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

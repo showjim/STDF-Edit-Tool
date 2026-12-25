@@ -1,0 +1,309 @@
+import gzip
+import os
+import unittest
+from collections.abc import Callable
+from pathlib import Path
+from struct import pack
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+from unittest.mock import patch
+
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox
+
+from stdf_edit_tool import __version__
+from stdf_edit_tool.fields import read_fields
+from stdf_edit_tool.index import open_index
+from stdf_edit_tool.viewer import Viewer
+
+
+DEMO = Path(__file__).resolve().parents[1] / "sample_stdf" / "demofile.stdf"
+FAR = b"\x02\x00\x00\x0a\x02\x04"
+
+
+class ViewerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "synthetic.std"
+        self.viewer = Viewer()
+        self.addCleanup(self.viewer.close)
+        self.viewer.show()
+
+    def wait_for(self, condition: Callable[[], bool]) -> None:
+        deadline = monotonic() + 5
+        while not condition():
+            if monotonic() >= deadline:
+                self.fail(f"Timed out: {self.viewer.status.text()} | {self.viewer.title.text()}")
+            QApplication.processEvents()
+            # QTest.qWait can hold the GIL and starve the Python file worker.
+            sleep(0.01)
+
+    def test_window_title_keeps_the_version_after_opening_a_file(self):
+        title = f"STDF Viewer v{__version__}"
+        self.assertEqual(self.viewer.windowTitle(), title)
+        self.viewer.open_path(DEMO)
+        self.wait_for(lambda: self.viewer.model.rowCount() > 0)
+        self.assertEqual(self.viewer.windowTitle(), f"{DEMO.name} - {title}")
+
+    def test_inherited_units_are_from_the_first_test_not_the_last_visible_row(self):
+        def point(kind, site, units=None):
+            body = pack("<IBBBB", 42, 1, site, 0, 0)
+            if kind == 10:
+                body += pack("<f", 1.25)
+            else:
+                body += pack("<HHff", 0, 2, 1.25, 2.5)
+            if units is not None:
+                body += bytes(14 if kind == 10 else 22) + bytes([len(units)]) + units
+            return pack("<HBB", len(body), 15, kind) + body
+
+        self.path.write_bytes(
+            FAR + point(10, 1, b"V") + point(15, 1, b"A")
+            + b"\0\0\x14\x14" * 100
+            + point(10, 2, b"mV") + point(10, 2) + point(15, 2)
+            + point(10, 2, b"\0") + point(10, 2, b"")
+        )
+        view = self.viewer
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 108)
+        view.jump.setText("105")
+        view.go.click()
+        self.wait_for(lambda: view.model.index(104, 5).data() is not None and view.fields.rowCount() > 3)
+        self.assertEqual(view.model.index(103, 5).data(), "1.25 mV")
+        self.assertEqual(view.model.index(104, 5).data(), "1.25 V")
+        self.assertEqual(view.model.index(105, 5).data(), "1.25, 2.5 A")
+        self.assertEqual(view.model.index(106, 5).data(), "1.25")
+        self.assertEqual(view.model.index(107, 5).data(), "1.25 V")
+        self.assertIn("PTR #2", view.unit_note.text())
+        units = view.fields.findItems("UNITS", Qt.MatchFlag.MatchExactly)[0]
+        self.assertEqual(view.fields.item(units.row(), 2).text(), "Not stored")
+
+    def test_type_filter_and_file_context_preserve_record_numbers(self):
+        view = self.viewer
+        view.open_path(DEMO)
+        self.wait_for(lambda: view.model.rowCount() == 59_890)
+        ptr = view.types.findItems("PTR", Qt.MatchFlag.MatchExactly)[0]
+        self.assertEqual(ptr.text(1), "54,123")
+        view.types.setCurrentItem(ptr)
+        self.wait_for(lambda: view.model.rowCount() == 54_123 and view.offset.text() == "Byte offset: 279")
+        self.assertEqual(view.model.index(0, 0).data(), 12)
+        self.assertEqual(view.model.index(0, 2).data(), "1/0")
+        self.assertEqual(view.model.index(0, 3).data(), "1000")
+        self.wait_for(lambda: view.fields.rowCount() > 3)
+        test_number = view.fields.findItems("TEST_NUM", Qt.MatchFlag.MatchExactly)[0]
+        view.fields.setCurrentItem(test_number)
+        self.assertEqual(view.value.toPlainText(), "1000")
+        view.context_button.click()
+        self.wait_for(lambda: view.table.currentIndex().row() == 11 and view.model.index(11, 0).data() == 12)
+        view.jump.setText("59890")
+        QTest.keyClick(view.jump, Qt.Key.Key_Return)
+        self.wait_for(lambda: "MRR" in view.title.text())
+        view.context_button.click()
+        self.wait_for(lambda: view.model.rowCount() == 54_123 and view.model.index(0, 0).data() == 12)
+
+    def test_values_only_search_keeps_cached_results_and_selection(self):
+        self.path.write_bytes(
+            FAR + b"\x02\x00\x05\x0a\x01\x02"
+            + b"\x06\x00\x32\x1e\x05SiteA" + b"\x06\x00\x32\x1e\x05SiteB"
+        )
+        view = self.viewer
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 4)
+        view.search.text.setText("site")
+        view.search.apply.emit()
+        self.wait_for(lambda: view.model.index(0, 0).data() is not None)
+        self.assertEqual(view.model.rowCount(), 2)
+        view.table.selectRow(1)
+        self.wait_for(lambda: "DTR" in view.title.text() and "#4" in view.title.text())
+        with patch("stdf_edit_tool.search.read_fields", wraps=read_fields) as reads:
+            view.context_button.click()
+            self.wait_for(lambda: view.table.currentIndex().row() == 3)
+            view.context_button.click()
+            self.wait_for(lambda: view.table.currentIndex().row() == 1 and view.model.index(1, 0).data() == 4)
+            reads.assert_not_called()
+
+        view.search.include_names.setChecked(True)
+        view.search.apply.emit()
+        self.wait_for(lambda: view.model.rowCount() == 3 and view.model.index(0, 0).data() == 2)
+        view.search.clear.emit()
+        self.wait_for(lambda: view.model.rowCount() == 4)
+        self.assertFalse(view.search.include_names.isChecked())
+
+    def test_cancel_leaves_a_browsable_prefix_and_reopening_resets_it(self):
+        view = self.viewer
+        point = pack("<HBBIBBBBf", 12, 15, 10, 123, 1, 0, 0, 0, 1.5)
+        self.path.write_bytes(FAR + point * 1_000_000)
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.index(1, 5).data() == "1.5")
+        self.assertTrue(view.cancel.isVisible())
+        view.cancel.click()
+        self.wait_for(lambda: "Cancelled" in view.status.text())
+        self.assertIn("Partial", view.status.text())
+        self.assertFalse(view.editor.mode.isEnabled())
+        self.assertLess(view.model.rowCount(), 1_000_001)
+        view.jump.setText("2")
+        view.go.click()
+        self.wait_for(lambda: "PTR" in view.title.text())
+        view.open_path(DEMO)
+        self.wait_for(lambda: view.model.rowCount() == 59_890 and "FAR" in view.title.text())
+        self.assertNotIn("Partial", view.status.text())
+
+    def test_truncated_record_keeps_unknown_header_and_reports_offset(self):
+        self.path.write_bytes(FAR + b"\x01\x00\xc9\x07x\x02\x00\x0f")
+        view = self.viewer
+        view.open_path(self.path)
+        self.wait_for(lambda: "Partial" in view.status.text())
+        self.assertIn("byte 11", view.status.text())
+        self.assertEqual(view.model.rowCount(), 2)
+        view.table.selectRow(1)
+        self.wait_for(lambda: "201/7" in view.title.text())
+        self.assertEqual(view.offset.text(), "Byte offset: 6")
+        self.wait_for(lambda: view.fields.rowCount() == 4)
+        self.assertEqual(view.fields.item(3, 2).text(), "78")
+
+    def test_gzip_recovery_is_visibly_read_only_even_with_a_complete_mrr(self):
+        view = self.viewer
+        path = self.path.with_suffix(".std.gz")
+        path.write_bytes(gzip.compress(DEMO.read_bytes(), compresslevel=1)[:-4])
+        view.open_path(path)
+        self.wait_for(lambda: "Partial" in view.status.text() or "Could not read" in view.status.text())
+        self.assertEqual(view.model.rowCount(), 59_890)
+        self.assertFalse(view.editor.mode.isEnabled())
+        self.assertIn("unverified", view.recovery_warning.text().lower())
+        self.assertTrue(view.recovery_warning.isVisible())
+        view.open_path(DEMO)
+        self.wait_for(view.editor.mode.isEnabled)
+        self.assertFalse(view.recovery_warning.isVisible())
+
+    def test_combined_search_joins_each_test_to_its_own_site(self):
+        def record(typ, sub, data):
+            return pack("<HBB", len(data), typ, sub) + data
+
+        def test(site, flags):
+            return record(15, 10, pack("<IBBBBf", 42, 1, site, flags, 0, 2.5) + b"\x03VDD")
+
+        def part(site, part_id):
+            return record(5, 20, pack("<BBBHHHhhI", 1, site, 8, 2, 4, 5, 0, 0, 10) + b"\x01" + part_id)
+
+        self.path.write_bytes(
+            FAR + record(5, 10, b"\x01\x00") + record(5, 10, b"\x01\x01")
+            + test(0, 0x80) + test(1, 0x80) + test(0, 0xC0) + test(1, 0)
+            + part(1, b"B") + part(0, b"A")
+        )
+        view = self.viewer
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 9)
+        view.search.text.setText("vdd")
+        view.search.test.setText("42")
+        view.search.head.setText("1")
+        view.search.part.setText("A")
+        view.search.hard_bin.setText("4")
+        view.search.soft_bin.setText("5")
+        view.search.failures.setChecked(True)
+        QTest.keyClick(view.search.text, Qt.Key.Key_Return)
+        self.wait_for(lambda: view.model.rowCount() == 1 and view.model.index(0, 0).data() == 4)
+        self.assertEqual(view.model.index(0, 6).data(), "Fail")
+        view.context_button.click()
+        self.wait_for(lambda: view.table.currentIndex().row() == 3 and view.model.rowCount() == 9)
+        view.context_button.click()
+        self.wait_for(lambda: view.model.rowCount() == 1 and view.model.index(0, 0).data() == 4)
+        self.assertEqual(view.search.part.text(), "A")
+        view.search.site.setText("1")
+        QTest.keyClick(view.search.site, Qt.Key.Key_Return)
+        self.wait_for(lambda: "No matches" in view.status.text())
+        self.assertEqual(view.model.rowCount(), 0)
+
+    def test_confirm_stage_undo_and_review_before_saving(self):
+        view = self.viewer
+        bar = view.editor
+        original = DEMO.with_name("a595.stdf").read_bytes()
+        source = self.path.with_name("source.std")
+        source.write_bytes(original)
+        view.open_path(source)
+        self.wait_for(bar.mode.isEnabled)
+        self.assertTrue(bar.isHidden())
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            bar.mode.click()
+            self.assertTrue(bar.isHidden())
+
+        with (
+            patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+            patch.object(QMessageBox, "warning") as warning,
+            patch.object(QMessageBox, "information") as saved,
+            patch.object(QInputDialog, "getText", return_value=("New note", True)),
+            patch.object(QFileDialog, "getSaveFileName", return_value=(str(self.path), "")) as save_as,
+        ):
+            bar.mode.click()
+            view.jump.setText("143")
+            view.go.click()
+            self.wait_for(bar.delete.isEnabled)
+            bar.delete.click()
+            self.wait_for(bar.undo.isEnabled)
+            bar.undo.click()
+            self.wait_for(lambda: bar.edit.isEnabled() and not bar.review.isEnabled())
+            bar.edit.click()
+            self.wait_for(bar.review.isEnabled)
+            with patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Rejected):
+                bar.review.click()
+            save_as.assert_not_called()
+            self.assertFalse(self.path.exists())
+            with patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Accepted):
+                bar.review.click()
+            self.wait_for(lambda: saved.called or warning.called)
+            warning.assert_not_called()
+            self.assertTrue(bar.isHidden())
+        with open_index(self.path) as index:
+            index.scan()
+            self.assertEqual(len(index), 40_651)
+            changed = index.record(143)
+            self.assertEqual(index.payload(changed), b"\x08New note")
+        self.assertEqual(source.read_bytes(), original)
+        with open_index(source) as index:
+            index.scan(143)
+            old = index.record(143)
+        saved = self.path.read_bytes()
+        self.assertEqual(saved[:changed.offset], original[:old.offset])
+        self.assertEqual(saved[changed.offset + 4 + changed.rec_len:], original[old.offset + 4 + old.rec_len:])
+
+    def test_review_cannot_be_used_after_dtr_content_changes(self):
+        def record(typ, sub, data):
+            return pack("<HBB", len(data), typ, sub) + data
+
+        self.path.write_bytes(
+            FAR + record(1, 10, bytes(15) + b"\x01L\x01P\x01N\x01T\x01J")
+            + record(50, 30, b"\x01A") + record(50, 30, b"\x01B")
+            + record(1, 30, bytes(6)) + record(1, 20, bytes(4))
+        )
+        target = self.path.with_name("copy.std")
+        view, bar = self.viewer, self.viewer.editor
+        view.open_path(self.path)
+        self.wait_for(bar.mode.isEnabled)
+        with (
+            patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+            patch.object(QMessageBox, "warning") as warning,
+            patch.object(QMessageBox, "information") as success,
+            patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")),
+            patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Accepted),
+        ):
+            bar.mode.click()
+            view.jump.setText("3")
+            view.go.click()
+            self.wait_for(bar.delete.isEnabled)
+            bar.delete.click()
+            self.wait_for(bar.review.isEnabled)
+            before = self.path.stat()
+            data = self.path.read_bytes()
+            self.path.write_bytes(data.replace(b"\x01A", b"\x01B", 1))
+            os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            bar.review.click()
+            self.wait_for(lambda: success.called or warning.called)
+            bar.mode.click()
+            success.assert_not_called()
+            warning.assert_called_once()
+            self.assertFalse(target.exists())

@@ -1,0 +1,81 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['V*']
+
+permissions:
+  contents: read
+
+jobs:
+  check-master:
+    name: Check that the tagged commit is on master
+    if: github.event.deleted == false
+    runs-on: windows-latest
+    outputs:
+      on_master: ${{ steps.branch.outputs.on_master }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: branch
+        run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/master
+          if ($LASTEXITCODE -eq 1) {
+            Write-Host 'Skipping release: the tagged commit is not on master.'
+            exit 0
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check master history' }
+          'on_master=true' >> $env:GITHUB_OUTPUT
+
+  release:
+    needs: check-master
+    if: needs.check-master.outputs.on_master == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      ARCHIVE: STDF-Edit-Tool-${{ github.ref_name }}-win64.zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - run: python -m pip install "hatchling>=1.26"
+      - name: Set the release version in the build checkout
+        env:
+          HATCH_VERSION_VALIDATE_BUMP: 'false'
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^V[0-9][0-9A-Za-z._+-]*$') {
+            throw 'Expected a version tag such as V1.2.3'
+          }
+          python -m hatchling version ($env:GITHUB_REF_NAME.Substring(1))
+      - run: python -m pip install ".[portable]"
+      - name: Build the Windows application
+        run: |
+          $icon = (Resolve-Path .\stdf_edit_tool\icon.ico).Path
+          python -m PyInstaller --onedir --windowed --noupx --name STDF-Edit-Tool `
+            --icon $icon --add-data "$icon;stdf_edit_tool" `
+            --copy-metadata PySide6-Essentials --copy-metadata shiboken6 `
+            --specpath build .\stdf_edit_tool\__main__.py
+      - name: Zip the complete portable folder
+        run: |
+          if (-not (Test-Path -LiteralPath .\dist\STDF-Edit-Tool\STDF-Edit-Tool.exe)) {
+            throw 'Portable executable not found'
+          }
+          python -m zipfile -c $env:ARCHIVE .\dist\STDF-Edit-Tool
+      - name: Attach the ZIP to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag --json tagName
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $env:ARCHIVE --clobber
+          } else {
+            gh release create $tag $env:ARCHIVE --verify-tag --generate-notes --title "STDF Edit Tool $tag"
+          }
