@@ -65,7 +65,7 @@ discarding the main search or pending edits.
 | Ready | Gzip input | Compare record counts, offsets and payloads with the plain file. Check that cancelling decompression, a bad archive and closing the file release temporary data. |
 | Ready | Text edits and copy verification in Python | [Edit tests](../tests/test_edits.py) also reject a writer that ignores edits and a source changed without changing its size or modification time. |
 | Ready | Confirm, undo and save in the window | Decline editing, then enable it. Stage a deletion, undo it, edit a DTR and cancel the review. Confirm no file exists until the reviewed change is saved. |
-| Built locally | Portable Windows app | With Python removed from PATH, the packaged executable opened all 59,890 demo records on Windows 11. A clean PC test without Python installed is still needed before distribution. |
+| Built locally | Portable Windows app | With Python removed from PATH, the packaged executable opened all 59,890 demo records on Windows 11. The [Show DUT and Excel paste checks](v0.6.0.md#local-verification) also passed. A clean PC test without Python installed is still needed before distribution. |
 
 ## Editing scope
 

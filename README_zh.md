@@ -54,4 +54,4 @@ py -m venv .venv
 
 确认无误后，点 **Save new copy** 并输入新文件名即可导出（文件名以 `.gz` 结尾会自动压缩）。写入完成后工具会自动校验新副本，绝不会覆盖已有文件。
 
-[开发者文档：架构设计、Python 示例、测试与打包](doc/developer-guide.md)
+[开发者文档：架构设计、Python 示例、测试与打包](doc/viewer-design.md)
