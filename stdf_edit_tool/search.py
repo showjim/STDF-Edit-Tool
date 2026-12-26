@@ -13,6 +13,7 @@ from .index import RecordHeader, RecordIndex
 
 _TESTS = {"PTR", "MPR", "FTR", "STR"}
 DUT_RECORDS = _TESTS | {"PIR", "PRR"}
+_BOUNDARIES = {"MIR", "MRR", "WIR", "WRR"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +46,19 @@ def _site(values: dict[str, Value]) -> tuple[int, int] | None:
     if isinstance(head, int) and isinstance(site, int):
         return head, site
     return None
+
+
+def _ends_attempt(index: RecordIndex, header: RecordHeader, key: tuple[int, int]) -> bool:
+    if header.name in ("MIR", "MRR"):
+        return True
+    # WIR and WRR identify a head and site group, not an individual site.
+    # Only cross a wafer marker when it demonstrably belongs to another scope.
+    body = index.payload(header)
+    if not body:
+        return True
+    if body[0] != key[0]:
+        return False
+    return len(body) < 2 or body[1] == 255 or index.site_group(*key) in (255, body[1])
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +111,7 @@ def find_dut(index: RecordIndex, number: int, cancel: Event) -> DutAttempt:
 
     # Check one boundary before the candidate PIR: a second open PIR makes both ambiguous.
     for header in _nearby(index, number - 1, cancel, backwards=True):
-        if header.name in ("MIR", "MRR"):
+        if header.name in _BOUNDARIES and _ends_attempt(index, header, key):
             break
         if header.name not in ("PIR", "PRR") or _dut_record(index, header)[0] != key:
             continue
@@ -111,7 +125,7 @@ def find_dut(index: RecordIndex, number: int, cancel: Event) -> DutAttempt:
 
     numbers = array("Q", [start])
     for header in _nearby(index, start + 1, cancel):
-        if header.name in ("MIR", "MRR"):
+        if header.name in _BOUNDARIES and _ends_attempt(index, header, key):
             break
         if header.name not in DUT_RECORDS:
             continue
@@ -157,6 +171,10 @@ class Search:
                     spans.popleft()
             count = min(4096, len(index) - self._mapped)
             for header in index.headers(self._mapped + 1, count):
+                if header.name in _BOUNDARIES:
+                    self._open = {key: start for key, start in self._open.items()
+                                  if not _ends_attempt(index, header, key)}
+                    continue
                 if header.name not in ("PIR", "PRR"):
                     continue
                 fields = self._fields(index, header)
