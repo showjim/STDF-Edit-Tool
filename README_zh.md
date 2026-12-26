@@ -39,7 +39,7 @@ py -m venv .venv
 
 文件索引完成且没有恢复警告后，选中 PIR、PRR、PTR、MPR、FTR 或 STR，点 **Show DUT**。只读窗口会按 Head 和 Site 找到本次测试的 PIR 和 PRR，排除其他 Site 穿插的记录。**No test records logged** 表示文件里没有这次测试的明细，不代表测试通过。
 
-- 选中最多 10,000 行，按 `Ctrl+C` 或点 **Copy rows**。直接粘贴到 Excel 时，Head/Site 不会变成日期，`PART_ID` 的前导零也会保留。粘贴到文本编辑器时，各列用制表符分隔。两种格式都包含表头和原始记录号。
+- 选中最多 10,000 行，按 `Ctrl+C`、`Ctrl+Insert` 或点 **Copy rows**。直接粘贴到 Excel 时，Head/Site 不会变成日期，`PART_ID` 的前导零也会保留。粘贴到文本编辑器时，各列用制表符分隔。两种格式都包含表头和原始记录号。
 - 双击一行或点 **Show in file** 查看原始字段。按 `Esc` 关闭窗口，原来的选中位置不变。
 
 ## 编辑并另存副本

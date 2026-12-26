@@ -46,7 +46,7 @@ After indexing finishes, select a PIR, PRR, PTR, MPR, FTR or STR and click
 PRR, even when other sites are interleaved. **No test records logged** means
 the file contains no detailed tests for that attempt, not that it passed.
 
-- Select up to 10,000 rows and press `Ctrl+C` or **Copy rows**. A normal
+- Select up to 10,000 rows and use `Ctrl+C`, `Ctrl+Insert` or **Copy rows**. A normal
   Excel paste keeps head/site pairs and part IDs as text, including leading
   zeros. Text editors receive tab-separated summaries. Both formats include
   headers and original record numbers.

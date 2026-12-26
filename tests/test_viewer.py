@@ -233,6 +233,37 @@ class ViewerTests(unittest.TestCase):
         self.assertFalse(dut.file_button.isEnabled())
         self.assertFalse(dut.copy_button.isEnabled())
 
+    def test_dut_table_only_copies_on_explicit_copy_shortcuts(self):
+        pir = b"\x02\x00\x05\x0a\x01\x00"
+        prr = pack("<HBBBBBHH", 7, 5, 20, 1, 0, 0, 0, 1)
+        self.path.write_bytes(FAR + pir + prr)
+        view, dut = self.viewer, self.viewer.dut
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 3)
+        view.table.selectRow(1)
+        self.wait_for(view.dut_button.isEnabled)
+        view.dut_button.click()
+        self.wait_for(lambda: dut.table.currentIndex().data() == 2 and dut.table.hasFocus())
+        dut.table.selectAll()
+        with patch.object(QApplication, "clipboard") as clipboard:
+            for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                with self.subTest(key=key):
+                    clipboard.reset_mock()
+                    QTest.keyClick(dut.table, key)
+                    self.wait_for(dut.copy_button.isEnabled)
+                    self.assertTrue(dut.isVisible())
+                    clipboard.assert_not_called()
+            for key in (Qt.Key.Key_C, Qt.Key.Key_Insert):
+                with self.subTest(key=key):
+                    clipboard.reset_mock()
+                    QTest.keyClick(dut.table, key, Qt.KeyboardModifier.ControlModifier)
+                    self.wait_for(dut.copy_button.isEnabled)
+                    write = clipboard.return_value.setMimeData
+                    write.assert_called_once()
+                    data = write.call_args.args[0]
+                    self.assertEqual([line.split("\t")[0] for line in data.text().splitlines()], ["Record #", "2", "3"])
+                    self.assertTrue(data.hasHtml())
+
     def test_dut_shortcut_copies_off_page_rows_in_file_order_as_safe_cells(self):
         name = b"=1+2\tA\r\nB<&"
         ptr = pack("<IBBBBfB", 42, 1, 2, 0, 0, -2.5, len(name)) + name
