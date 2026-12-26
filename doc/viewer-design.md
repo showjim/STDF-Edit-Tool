@@ -8,7 +8,7 @@ workflows and release checks.
 ## Window
 
 ```text
-Open    [ Search records ... ]    Filters    Show in file    Go to #
+Open   [ Search records ... ]   Filters   Show DUT   Show in file   Go to #
 ----------------------------------------------------------------------
 Type   Count  | #   Type  Head/Site  Test  Name  Result  P/F | Fields
 All   59,890  | 12  PTR   ...        ...   ...   ...     ... | Offset: 279
@@ -23,6 +23,12 @@ same when filtered. Byte offsets start at 0. **Show in file** keeps the
 current match positions and search progress. **Back to results** reuses
 them. Only a new search, clearing the filters or changing files resets them.
 Text searches match values by default; field names are opt-in.
+
+**Show DUT** opens a separate read-only table. The worker locates one
+attempt in the original index and retains its record numbers, not all
+measurements. The dialog requests pages and copies selected rows through
+the same summary decoder. Closing it cancels outstanding requests without
+discarding the main search or pending edits.
 
 ## How it works
 
@@ -55,10 +61,11 @@ Text searches match values by default; field names are opt-in.
 | Ready | Local pip installation | Build the source archive and wheel, check neither contains STDF samples, install the wheel and run `stdf-edit-tool` from outside the project. No public release yet. |
 | Ready | Inspect fields on demand | Demo record 12 has TEST_NUM 1000, head 1, site 0. Check missing versus zero, packed nibbles and scan array widths in [field tests](../tests/test_fields.py). |
 | Ready | Search and filter | On the demo, PTR plus **Failures only** returns 108 records. **Show in file** on the first match shows record 463. Check interleaved sites and **Back to results** in the [viewer tests](../tests/test_viewer.py). |
+| Ready | [Show DUT and copy rows](v0.6.0.md) | On the demo, **Show DUT** at record 463 shows PIR 410, 51 test records and PRR 464. At PRR 409 it shows **No test records logged**. |
 | Ready | Gzip input | Compare record counts, offsets and payloads with the plain file. Check that cancelling decompression, a bad archive and closing the file release temporary data. |
 | Ready | Text edits and copy verification in Python | [Edit tests](../tests/test_edits.py) also reject a writer that ignores edits and a source changed without changing its size or modification time. |
 | Ready | Confirm, undo and save in the window | Decline editing, then enable it. Stage a deletion, undo it, edit a DTR and cancel the review. Confirm no file exists until the reviewed change is saved. |
-| Built locally | Portable Windows app | With Python removed from PATH, the packaged executable opened all 59,890 demo records on Windows 11. A clean PC test without Python installed is still needed before distribution. |
+| Built locally | Portable Windows app | With Python removed from PATH, the packaged executable opened all 59,890 demo records on Windows 11. The [Show DUT and Excel paste checks](v0.6.0.md#local-verification) also passed. A clean PC test without Python installed is still needed before distribution. |
 
 ## Editing scope
 

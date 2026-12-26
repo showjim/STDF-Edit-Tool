@@ -39,8 +39,23 @@ by test, head, site, part ID or bin.
 **Show in file** reveals nearby records. **Back to results** restores your
 selection without repeating the search. **Clear** removes all filters.
 
+## Inspect one DUT attempt
+
+After indexing finishes, select a PIR, PRR, PTR, MPR, FTR or STR and click
+**Show DUT**. The read-only dialog follows one head and site from PIR to
+PRR, even when other sites are interleaved. **No test records logged** means
+the file contains no detailed tests for that attempt, not that it passed.
+
+- Select up to 10,000 rows and use `Ctrl+C`, `Ctrl+Insert` or **Copy rows**. A normal
+  Excel paste keeps head/site pairs and part IDs as text, including leading
+  zeros. Text editors receive tab-separated summaries. Both formats include
+  headers and original record numbers.
+- Double-click a row or choose **Show in file** to inspect its original
+  fields. Press `Esc` instead to return without changing your selection.
+
 **Not stored** means absent, not zero. Inherited units show their source.
 Partial scans and damaged gzip files are read-only. Recovered data is unverified.
+**Show DUT** requires a complete scan without a recovery warning.
 
 ## Edit a copy
 

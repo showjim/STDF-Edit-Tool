@@ -72,6 +72,7 @@ class RecordIndex:
         self.cpu_type = far[4]
         self._test_num = Struct(">I" if self.cpu_type == 1 else "<I")
         self._first_test: dict[tuple[int, int], int] = {}
+        self._site_groups: dict[tuple[int, int], int] = {}
         self.file_size = source.seek(0, SEEK_END)
         self.indexed_bytes = 0
         self.recovery_warning = ""
@@ -117,6 +118,12 @@ class RecordIndex:
             if rec_typ == 15 and rec_sub in (10, 15) and length >= self._test_num.size:
                 test, = self._test_num.unpack_from(body)
                 self._first_test.setdefault((rec_sub, test), self._count + 1)
+            elif rec_typ == 1 and rec_sub == 80 and length >= 3 and length >= 3 + body[2]:
+                # SDR starts with HEAD_NUM, SITE_GRP, SITE_CNT and that many U*1 sites.
+                head, group, count = body[:3]
+                for site in body[3:3 + count]:
+                    if self._site_groups.setdefault((head, site), group) != group:
+                        self._site_groups[head, site] = 255
             self._entries.write(_ENTRY.pack(offset, length, rec_typ, rec_sub))
             self._counts[rec_typ, rec_sub] += 1
             self._count += 1
@@ -127,6 +134,10 @@ class RecordIndex:
     def first_test(self, header: RecordHeader, test: int) -> int | None:
         """PTR and MPR defaults are separate and follow file order, not display order."""
         return self._first_test.get((header.rec_sub, test))
+
+    def site_group(self, head: int, site: int) -> int:
+        """Return the SDR group, or the STDF unknown value for missing or conflicting mappings."""
+        return self._site_groups.get((head, site), 255)
 
     def record(self, number: int) -> RecordHeader:
         """Look up a one-based record number in the original file order."""
@@ -147,7 +158,7 @@ class RecordIndex:
             now = path.stat()
             if (not os.path.samestat(before, now) or before.st_size != now.st_size
                     or before.st_mtime_ns != now.st_mtime_ns):
-                raise OSError("The original file changed. Reopen it before editing.")
+                raise OSError("The original file changed. Reopen it to continue.")
 
     def verify_source(self, progress: Callable[[int], None]) -> None:
         """Reopen the original, not the possibly buffered handle used to browse it."""

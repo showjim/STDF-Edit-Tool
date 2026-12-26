@@ -2,22 +2,24 @@
 
 import argparse
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from threading import Event
 
-from PySide6.QtCore import QThread, Qt, Signal, Slot
+from PySide6.QtCore import QMimeData, QModelIndex, QThread, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QFileDialog, QFrame, QHeaderView, QHBoxLayout,
+    QAbstractItemView, QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QHeaderView, QHBoxLayout,
     QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableView,
     QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import __version__
 from .editor import EditBar
-from .fields import Field
+from .fields import Field, RecordRow
 from .index import FILE_FILTER, RecordHeader
 from .model import FileWorker, Progress, RecordTable
-from .search import Query
+from .search import DUT_RECORDS, DutAttempt, Query
 
 
 _WINDOW_TITLE = f"STDF Viewer v{__version__}"
@@ -69,6 +71,172 @@ def _label(text: str) -> QLabel:
     label = QLabel(text)
     label.setTextFormat(Qt.TextFormat.PlainText)
     return label
+
+
+def _style_table(view: QTableView) -> None:
+    view.setAlternatingRowColors(True)
+    view.setShowGrid(False)
+    view.setFrameShape(QFrame.Shape.NoFrame)
+    view.verticalHeader().setDefaultSectionSize(26)
+
+
+def _record_table(model: RecordTable) -> QTableView:
+    table = QTableView()
+    table.setModel(model)
+    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+    table.verticalHeader().hide()
+    for col, width in enumerate((85, 60, 78, 78, 140, 122, 72)):
+        table.setColumnWidth(col, width)
+    table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+    _style_table(table)
+    return table
+
+
+class DutDialog(QDialog):
+    _COPY_LIMIT = 10_000
+    lookup_requested = Signal(object, int)
+    rows_requested = Signal(object, object, object)
+    jump_requested = Signal(int)
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Show DUT")
+        self.resize(840, 540)
+        self._cancel = Event()
+        self._numbers: Sequence[int] = ()
+        layout = QVBoxLayout(self)
+        self.summary = _label("")
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        self.model = RecordTable(self)
+        self.model.request_page.connect(self._request_page)
+        self.table = _record_table(self.model)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.doubleClicked.connect(self._jump)
+        layout.addWidget(self.table, 1)
+        footer = QHBoxLayout()
+        self.status = _label("")
+        self.status.setWordWrap(True)
+        footer.addWidget(self.status, 1)
+        self.copy_button = QPushButton("Copy rows")
+        self.copy_button.clicked.connect(self._copy_rows)
+        copy_action = self.addAction("Copy rows", self._copy_rows)
+        copy_action.setShortcuts(QKeySequence.StandardKey.Copy)
+        self.file_button = QPushButton("Show in file")
+        self.file_button.clicked.connect(lambda: self._jump(self.table.currentIndex()))
+        self.close_button = QPushButton("Close")
+        self.close_button.clicked.connect(self.reject)
+        for button in (self.copy_button, self.file_button, self.close_button):
+            button.setAutoDefault(False)
+            footer.addWidget(button)
+        layout.addLayout(footer)
+        self.finished.connect(self._clear)
+
+    def bind(self, worker: FileWorker) -> None:
+        self.lookup_requested.connect(worker.locate_dut)
+        self.rows_requested.connect(worker.load_dut_rows)
+        worker.dut_found.connect(self._found)
+        worker.dut_page_ready.connect(self._page_ready)
+        worker.dut_copy_ready.connect(self._copied)
+        worker.dut_error.connect(self._failed)
+
+    def inspect(self, number: int) -> None:
+        self._cancel = Event()
+        self.summary.setText(f"Finding the attempt containing record #{number:,}...")
+        self.status.clear()
+        self.copy_button.setEnabled(False)
+        self.file_button.setEnabled(False)
+        self.close_button.setText("Cancel")
+        self.open()
+        self.lookup_requested.emit(self._cancel, number)
+
+    @Slot()
+    def _clear(self) -> None:
+        self._cancel.set()
+        self._numbers = ()
+        self.model.reset_view()
+
+    @Slot(object, object)
+    def _found(self, cancel: Event, attempt: DutAttempt) -> None:
+        if cancel is not self._cancel or cancel.is_set():
+            return
+        self._numbers = attempt.numbers
+        prr = attempt.result
+        xy = ""
+        if attempt.coordinates:
+            x, y = attempt.coordinates
+            xy = f"  |  X/Y: {x}, {y}"
+        count = len(self._numbers) - 2
+        logged = f"Test records: {count:,}" if count else "No test records logged"
+        self.summary.setText(
+            f"PIR #{self._numbers[0]:,} to PRR #{self._numbers[-1]:,}  |  Head/Site: {prr.head_site}"
+            f"  |  PART_ID: {prr.description or 'Not stored'}{xy}\n"
+            f"PRR: {prr.status or 'Unknown'}  |  {prr.result or 'Bins: Not stored'}  |  {logged}"
+        )
+        self.model.append_to(len(self._numbers))
+        target = self.model.index(attempt.selected_row, 0)
+        self.table.setCurrentIndex(target)
+        self.table.scrollTo(target, QAbstractItemView.ScrollHint.PositionAtCenter)
+        self.table.setFocus()
+        self.status.setText("Copy selected rows with Ctrl+C or Ctrl+Insert.")
+        self.copy_button.setEnabled(True)
+        self.file_button.setEnabled(True)
+        self.close_button.setText("Close")
+
+    @Slot(int, int, int)
+    def _request_page(self, revision: int, start: int, count: int) -> None:
+        if revision == self.model.revision:
+            self.rows_requested.emit(self._cancel, start, self._numbers[start:start + count])
+
+    @Slot(object, int, object)
+    def _page_ready(self, cancel: Event, start: int, rows: list[RecordRow]) -> None:
+        if cancel is self._cancel and not cancel.is_set():
+            self.model.accept_page(self.model.revision, start, rows)
+
+    @Slot()
+    def _copy_rows(self) -> None:
+        if not self.copy_button.isEnabled():
+            return
+        selection = self.table.selectionModel().selection()
+        if not selection:
+            self.status.setText("Select rows to copy.")
+            return
+        if sum(span.height() for span in selection) > self._COPY_LIMIT:
+            self.status.setText(f"Select at most {self._COPY_LIMIT:,} rows. Nothing copied.")
+            return
+        numbers = sorted(self._numbers[row] for span in selection for row in range(span.top(), span.bottom() + 1))
+        self.copy_button.setEnabled(False)
+        self.status.setText("Copying selected rows...")
+        self.rows_requested.emit(self._cancel, None, numbers)
+
+    @Slot(object, str, str, int)
+    def _copied(self, cancel: Event, text: str, table: str, count: int) -> None:
+        if cancel is self._cancel and not cancel.is_set():
+            data = QMimeData()
+            data.setText(text)
+            data.setHtml(table)
+            QApplication.clipboard().setMimeData(data)
+            self.status.setText(f"Copied {count:,} row{'s' if count != 1 else ''}.")
+            self.copy_button.setEnabled(True)
+
+    @Slot(object, str)
+    def _failed(self, cancel: Event, message: str) -> None:
+        if cancel is self._cancel and not cancel.is_set():
+            self._clear()
+            self.summary.setText(f"Cannot show DUT: {message}")
+            self.status.clear()
+            self.copy_button.setEnabled(False)
+            self.file_button.setEnabled(False)
+            self.close_button.setText("Close")
+
+    @Slot(QModelIndex)
+    def _jump(self, index: QModelIndex) -> None:
+        if index.isValid():
+            number = self._numbers[index.row()]
+            self.accept()
+            self.jump_requested.emit(number)
 
 
 class SearchBar(QWidget):
@@ -211,14 +379,8 @@ class Viewer(QMainWindow):
         panes.addWidget(self.types)
 
         self.model = RecordTable(self)
-        self.table = QTableView()
-        self.table.setModel(self.model)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table = _record_table(self.model)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        self.table.verticalHeader().hide()
-        for col, width in enumerate((85, 60, 78, 78, 140, 122, 72)):
-            self.table.setColumnWidth(col, width)
         self.table.selectionModel().currentRowChanged.connect(self._show_record)
         self.model.dataChanged.connect(self._show_record)
         panes.addWidget(self.table)
@@ -234,6 +396,11 @@ class Viewer(QMainWindow):
         self.unit_note.hide()
         self.context_button = QPushButton("Show in file")
         self.context_button.clicked.connect(self._toggle_context)
+        self.dut = DutDialog(self)
+        self.dut.jump_requested.connect(self._go_to_record)
+        self.dut_button = QPushButton("Show DUT")
+        self.dut_button.setToolTip("Inspect one PIR to PRR attempt after indexing finishes.")
+        self.dut_button.clicked.connect(self._show_dut)
         self.fields = QTableWidget(0, 3)
         self.fields.setHorizontalHeaderLabels(["Field", "Type", "Value"])
         self.fields.setColumnWidth(0, 110)
@@ -254,14 +421,12 @@ class Viewer(QMainWindow):
         details.addWidget(self.field_error)
         details.addWidget(self.fields)
         details.addWidget(self.value)
-        details.addWidget(self.context_button)
-        for view in (self.table, self.fields):
-            view.setAlternatingRowColors(True)
-            view.setShowGrid(False)
-            view.setFrameShape(QFrame.Shape.NoFrame)
-            view.verticalHeader().setDefaultSectionSize(26)
+        navigation = QHBoxLayout()
+        navigation.addWidget(self.dut_button)
+        navigation.addWidget(self.context_button)
+        details.addLayout(navigation)
+        _style_table(self.fields)
         self.fields.horizontalHeader().setStretchLastSection(True)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         panes.addWidget(panel)
         panes.setSizes([185, 650, 315])
         panes.setStretchFactor(1, 1)
@@ -294,6 +459,18 @@ class Viewer(QMainWindow):
         self.go.setEnabled(available)
         self.search.setEnabled(available)
         self.context_button.setEnabled(available and (self.model.query != Query() or self._return_to is not None))
+        self._update_dut_button()
+
+    def _update_dut_button(self) -> None:
+        self.dut_button.setEnabled(
+            self.table.isEnabled() and self._progress is not None and self._progress.complete
+            and self._selected is not None and self._selected.name in DUT_RECORDS
+        )
+
+    @Slot()
+    def _show_dut(self) -> None:
+        if self._selected is not None:
+            self.dut.inspect(self._selected.number)
 
     @Slot(bool)
     def _edit_busy(self, busy: bool) -> None:
@@ -334,6 +511,7 @@ class Viewer(QMainWindow):
         self._thread = QThread(self)
         worker = self._worker = FileWorker(path, self.model.revision)
         self.editor.bind(worker)
+        self.dut.bind(worker)
         worker.moveToThread(self._thread)
         self._thread.started.connect(worker.start)
         self._thread.finished.connect(worker.close)
@@ -361,6 +539,8 @@ class Viewer(QMainWindow):
             self._thread.requestInterruption()
 
     def _stop_worker(self) -> None:
+        if self.dut.isVisible():
+            self.dut.reject()
         self.editor.set_available(False)
         if self._thread is not None:
             self._interrupt()
@@ -457,7 +637,11 @@ class Viewer(QMainWindow):
             self.status.setText(f"Enter a record number from 1 to {self._progress.scanned:,}.")
             self._focus_jump()
             return
-        row = int(text) - 1
+        self._go_to_record(int(text))
+
+    @Slot(int)
+    def _go_to_record(self, number: int) -> None:
+        row = number - 1
         if self.model.query != Query():
             self._show_in_file(row)
         else:
@@ -519,6 +703,7 @@ class Viewer(QMainWindow):
         if self._selected == header:
             return
         self._selected = header
+        self._update_dut_button()
         self.fields.setRowCount(0)
         self.editor.select(None, [])
         self.value.clear()

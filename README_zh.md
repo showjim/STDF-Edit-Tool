@@ -35,6 +35,13 @@ py -m venv .venv
 
 几点说明：界面里显示 **Not stored** 代表原文件本身没存这个字段，并不等于 `0`；继承自前文的单位会直接标明来源。如果遇到没扫完的文件或损坏的 gzip 压缩包，软件会自动以只读模式打开，恢复出来的数据也会标注未经校验。
 
+## 查看单次 DUT 测试
+
+文件索引完成且没有恢复警告后，选中 PIR、PRR、PTR、MPR、FTR 或 STR，点 **Show DUT**。只读窗口会按 Head 和 Site 找到本次测试的 PIR 和 PRR，排除其他 Site 穿插的记录。**No test records logged** 表示文件里没有这次测试的明细，不代表测试通过。
+
+- 选中最多 10,000 行，按 `Ctrl+C`、`Ctrl+Insert` 或点 **Copy rows**。直接粘贴到 Excel 时，Head/Site 不会变成日期，`PART_ID` 的前导零也会保留。粘贴到文本编辑器时，各列用制表符分隔。两种格式都包含表头和原始记录号。
+- 双击一行或点 **Show in file** 查看原始字段。按 `Esc` 关闭窗口，原来的选中位置不变。
+
 ## 编辑并另存副本
 
 文件索引完成后，勾选 **Enable editing** 进入编辑模式。目前支持修改 MIR、MRR、WRR、PRR 里的描述信息，也支持对 DTR 备注做增删改（单条最多 255 个可打印 ASCII 字符）。为保证测试数据不被篡改，测量值、Limit、ID、Bin 以及测试结果全部锁定，无法修改。
@@ -47,4 +54,4 @@ py -m venv .venv
 
 确认无误后，点 **Save new copy** 并输入新文件名即可导出（文件名以 `.gz` 结尾会自动压缩）。写入完成后工具会自动校验新副本，绝不会覆盖已有文件。
 
-[开发者文档：架构设计、Python 示例、测试与打包](doc/developer-guide.md)
+[开发者文档：架构设计、Python 示例、测试与打包](doc/viewer-design.md)
