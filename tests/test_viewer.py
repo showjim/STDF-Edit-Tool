@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from struct import pack
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import monotonic, sleep
 from unittest.mock import patch
 from xml.etree import ElementTree
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, 
 
 from stdf_edit_tool import __version__
 from stdf_edit_tool.fields import RecordRow, read_fields
-from stdf_edit_tool.index import RecordHeader, open_index
+from stdf_edit_tool.index import RecordHeader, RecordIndex, open_index
 from stdf_edit_tool.stdf_type_V4_2007_1 import TYPE
 from stdf_edit_tool.viewer import Viewer, _type_tooltip
 
@@ -231,6 +232,97 @@ class ViewerTests(unittest.TestCase):
         self.wait_for(lambda: "No matching PIR" in dut.summary.text())
         self.assertEqual(dut.model.rowCount(), 0)
         self.assertFalse(dut.file_button.isEnabled())
+        self.assertFalse(dut.copy_button.isEnabled())
+
+    def test_dut_cancel_mid_lookup_stops_reading_and_allows_another_attempt(self):
+        pir = b"\x02\x00\x05\x0a\x01\x00"
+        ptr = pack("<HBBIBBBBf", 12, 15, 10, 42, 1, 0, 0, 0, 1.5)
+        prr = pack("<HBBBBBHH", 7, 5, 20, 1, 0, 0, 4096, 1)
+        self.path.write_bytes(FAR + pir + ptr * 4096 + prr + pir + prr)
+        view, dut = self.viewer, self.viewer.dut
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 4101)
+        view.table.selectRow(1)
+        self.wait_for(view.dut_button.isEnabled)
+        started, resume, read_after_cancel = Event(), Event(), Event()
+        payload = RecordIndex.payload
+
+        def pause(index, header):
+            if header.number == 1024:
+                started.set()
+                if not resume.wait(5):
+                    raise TimeoutError("DUT lookup was not released")
+            if header.number == 3000:
+                read_after_cancel.set()
+            return payload(index, header)
+
+        with patch.object(RecordIndex, "payload", pause):
+            view.dut_button.click()
+            try:
+                self.wait_for(started.is_set)
+                self.assertEqual(dut.model.rowCount(), 0)
+                dut.close_button.click()
+            finally:
+                resume.set()
+            view.jump.setText("4101")
+            view.go.click()
+            self.wait_for(lambda: view.table.currentIndex().data() == 4101)
+            view.dut_button.click()
+            self.wait_for(lambda: dut.table.currentIndex().data() == 4101)
+            self.assertEqual(dut.model.rowCount(), 2)
+            self.assertFalse(read_after_cancel.is_set())
+
+    def test_dut_copy_keeps_pending_edit_and_original_selection(self):
+        def record(typ, sub, body):
+            return pack("<HBB", len(body), typ, sub) + body
+
+        original = (
+            FAR + record(1, 10, bytes(15) + b"\x01L\x01P\x01N\x01T\x01J")
+            + record(5, 10, b"\x01\x02") + record(15, 10, pack("<IBBBBf", 42, 1, 2, 0, 0, 2.5))
+            + record(5, 20, pack("<BBBHHHhhI", 1, 2, 0, 1, 1, 7, 12, -1, 30) + b"\x01A\x03old")
+            + record(1, 30, bytes(6)) + record(1, 20, bytes(4))
+        )
+        self.path.write_bytes(original)
+        view, dut, bar = self.viewer, self.viewer.dut, self.viewer.editor
+        view.open_path(self.path)
+        self.wait_for(bar.mode.isEnabled)
+        with (
+            patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+            patch.object(QInputDialog, "getText", side_effect=[("pending note", True), ("", False)]) as edit,
+            patch.object(QApplication, "clipboard") as clipboard,
+        ):
+            bar.mode.click()
+            view.table.selectRow(4)
+            self.wait_for(bar.edit.isEnabled)
+            bar.edit.click()
+            self.wait_for(bar.review.isEnabled)
+            view.dut_button.click()
+            self.wait_for(lambda: dut.table.currentIndex().data() == 5)
+            dut.copy_button.click()
+            write = clipboard.return_value.setMimeData
+            self.wait_for(lambda: write.called)
+            dut.close_button.click()
+            self.assertIn("5\tPRR\t1/2\t\tA\t", write.call_args.args[0].text())
+            self.assertEqual(view.table.currentIndex().data(), 5)
+            self.assertTrue(bar.review.isEnabled())
+            bar.edit.click()
+            self.assertEqual(edit.call_args.kwargs["text"], "pending note")
+            bar.undo.click()
+            self.wait_for(lambda: bar.edit.isEnabled() and not bar.undo.isEnabled())
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_dut_changed_source_asks_to_reopen_without_suggesting_edits(self):
+        data = FAR + b"\x02\x00\x05\x0a\x01\x00" + pack("<HBBBBBHH", 7, 5, 20, 1, 0, 0, 0, 1)
+        self.path.write_bytes(data)
+        view, dut = self.viewer, self.viewer.dut
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 3)
+        view.table.selectRow(1)
+        self.wait_for(view.dut_button.isEnabled)
+        self.path.write_bytes(data + b"\x00\x00\x14\x14")
+        view.dut_button.click()
+        self.wait_for(lambda: "Reopen" in dut.summary.text())
+        self.assertNotIn("editing", dut.summary.text())
         self.assertFalse(dut.copy_button.isEnabled())
 
     def test_dut_table_only_copies_on_explicit_copy_shortcuts(self):

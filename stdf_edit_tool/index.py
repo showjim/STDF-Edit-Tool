@@ -158,7 +158,7 @@ class RecordIndex:
             now = path.stat()
             if (not os.path.samestat(before, now) or before.st_size != now.st_size
                     or before.st_mtime_ns != now.st_mtime_ns):
-                raise OSError("The original file changed. Reopen it before editing.")
+                raise OSError("The original file changed. Reopen it to continue.")
 
     def verify_source(self, progress: Callable[[int], None]) -> None:
         """Reopen the original, not the possibly buffered handle used to browse it."""
