@@ -1,8 +1,9 @@
 # STDF viewer design and feature plan
 
 An ATE engineer should be able to open a file, find a test and inspect its
-surrounding records without changing the file. The first statistics are
-counts by record type only.
+surrounding records without changing the file. The viewer currently counts
+records by type. See the [v0.6.0 to v1.0.0 roadmap](roadmap.md) for planned
+workflows and release checks.
 
 ## Window
 
@@ -96,8 +97,6 @@ Local Windows measurements with dense synthetic files (80 bytes per PTR):
 These are single runs, not guarantees for production files. The first
 measurement includes painting the table. The full scan includes computing
 the source fingerprint. Neither measures gzip decompression or text search.
-
-Measurement statistics can come later.
 
 ## Read-only record index
 
