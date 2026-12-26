@@ -15,8 +15,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox, QToolTip
 
 from stdf_edit_tool import __version__
-from stdf_edit_tool.fields import read_fields
-from stdf_edit_tool.index import open_index
+from stdf_edit_tool.fields import RecordRow, read_fields
+from stdf_edit_tool.index import RecordHeader, open_index
 from stdf_edit_tool.stdf_type_V4_2007_1 import TYPE
 from stdf_edit_tool.viewer import Viewer, _type_tooltip
 
@@ -274,6 +274,24 @@ class ViewerTests(unittest.TestCase):
             self.assertIn(r'mso-number-format:"\@"', cell.get("style", ""))
         self.assertNotIn("mso-number-format", rows[1][5].get("style", ""))
         self.assertEqual(rows[3][5].text, "HB 1  SB 7")
+
+    def test_dut_copy_preserves_negative_measurements_but_protects_formula_like_text(self):
+        ptr = RecordHeader(3, 0, 0, 15, 10)
+        mpr = RecordHeader(4, 0, 0, 15, 15)
+        flags = {"TEST_FLG": 0, "PARM_FLG": 0}
+        rows = [
+            RecordRow.from_fields(ptr, {**flags, "RESULT": -0.66, "UNITS": "v", "TEST_TXT": "-0.66 v"}),
+            RecordRow.from_fields(mpr, {**flags, "RTN_RSLT": (-2e-6, 1.5, 3.0), "TEST_TXT": "-1+2"}, ("A", 2)),
+            RecordRow.from_fields(ptr, {**flags, "RESULT": -1.0, "UNITS": "+2"}),
+        ]
+        text, html = self.viewer.dut.model.clipboard_formats(rows)
+        cells = [line.split("\t") for line in text.splitlines()[1:]]
+        self.assertEqual(cells[0][4:6], ["'-0.66 v", "-0.66 v"])
+        self.assertEqual(cells[1][4:6], ["'-1+2", "-2e-06, 1.5 (+1) A"])
+        self.assertEqual(cells[2][5], "'-1 +2")
+        result = ElementTree.fromstring(html).findall("tr")[1][5]
+        self.assertEqual(result.text, "-0.66 v")
+        self.assertIn(r'mso-number-format:"\@"', result.get("style", ""))
 
     def test_dut_copy_limit_does_not_truncate_the_view_or_replace_the_clipboard(self):
         point = pack("<HBBIBBBBf", 12, 15, 10, 42, 1, 0, 0, 0, 1.5)

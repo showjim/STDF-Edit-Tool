@@ -25,14 +25,20 @@ from .search import Query, Search, find_dut
 _NUMBER = Struct("<Q")
 _PAGE_SIZE = 64
 _CELL_ESCAPES = str.maketrans({"\t": r"\t", "\r": r"\r", "\n": r"\n", "\0": r"\0"})
+_DECIMAL = r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
+_MEASUREMENT = re.compile(rf"{_DECIMAL}(?:, {_DECIMAL}(?: \(\+\d+\))?)?(?: [A-Za-z%][A-Za-z0-9%./^ _-]*)?")
 
 
 def _clipboard_cell(value: str | int, numeric: bool) -> tuple[str, str]:
     text = str(value).translate(_CELL_ESCAPES)
-    number = re.fullmatch(r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", text)
+    number = re.fullmatch(_DECIMAL, text)
     if numeric and number:
         return text, f"<td>{text}</td>"
-    plain = "'" + text if not number and text.lstrip().startswith(("=", "+", "-", "@", '"')) else text
+    plain = text
+    if not number and text.lstrip().startswith(("=", "+", "-", "@", '"')):
+        # Only exempt complete measurement summaries, never a numeric prefix or a name.
+        if not numeric or not _MEASUREMENT.fullmatch(text):
+            plain = "'" + text
     # Excel otherwise converts head/site to a date and drops leading zeros from PART_ID.
     content = escape(text).replace(" ", "&#32;")
     return plain, rf"""<td style='mso-number-format:"\@"'>{content}</td>"""
