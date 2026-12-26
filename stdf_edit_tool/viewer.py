@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QModelIndex, QThread, Qt, Signal, Slot
+from PySide6.QtCore import QMimeData, QModelIndex, QThread, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QHeaderView, QHBoxLayout,
@@ -210,10 +210,13 @@ class DutDialog(QDialog):
         self.status.setText("Copying selected rows...")
         self.rows_requested.emit(self._cancel, None, numbers)
 
-    @Slot(object, str, int)
-    def _copied(self, cancel: Event, text: str, count: int) -> None:
+    @Slot(object, str, str, int)
+    def _copied(self, cancel: Event, text: str, table: str, count: int) -> None:
         if cancel is self._cancel and not cancel.is_set():
-            QApplication.clipboard().setText(text)
+            data = QMimeData()
+            data.setText(text)
+            data.setHtml(table)
+            QApplication.clipboard().setMimeData(data)
             self.status.setText(f"Copied {count:,} row{'s' if count != 1 else ''}.")
             self.copy_button.setEnabled(True)
 

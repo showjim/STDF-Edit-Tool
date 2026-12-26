@@ -1,10 +1,12 @@
 """The file worker owns the index. The GUI keeps only recently viewed pages."""
 
+import re
 from collections import OrderedDict
 from collections.abc import Sequence
 from concurrent.futures import CancelledError
 from contextlib import ExitStack
 from dataclasses import dataclass
+from html import escape
 from io import SEEK_END
 from pathlib import Path
 from struct import Struct
@@ -25,15 +27,15 @@ _PAGE_SIZE = 64
 _CELL_ESCAPES = str.maketrans({"\t": r"\t", "\r": r"\r", "\n": r"\n", "\0": r"\0"})
 
 
-def _clipboard_cell(value: str | int) -> str:
+def _clipboard_cell(value: str | int, numeric: bool) -> tuple[str, str]:
     text = str(value).translate(_CELL_ESCAPES)
-    if text.lstrip().startswith(("=", "+", "-", "@", '"')):
-        # Keep signed numbers numeric, but do not let a spreadsheet evaluate STDF text.
-        try:
-            float(text)
-        except ValueError:
-            return "'" + text
-    return text
+    number = re.fullmatch(r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", text)
+    if numeric and number:
+        return text, f"<td>{text}</td>"
+    plain = "'" + text if not number and text.lstrip().startswith(("=", "+", "-", "@", '"')) else text
+    # Excel otherwise converts head/site to a date and drops leading zeros from PART_ID.
+    content = escape(text).replace(" ", "&#32;")
+    return plain, rf"""<td style='mso-number-format:"\@"'>{content}</td>"""
 
 
 @dataclass(frozen=True)
@@ -60,7 +62,7 @@ class FileWorker(QObject):
     fields_ready = Signal(int, object, str)
     dut_found = Signal(object, object)
     dut_page_ready = Signal(object, int, object)
-    dut_copy_ready = Signal(object, str, int)
+    dut_copy_ready = Signal(object, str, str, int)
     dut_error = Signal(object, str)
     stopped = Signal(str)
     reviewed = Signal(object, object)
@@ -244,7 +246,8 @@ class FileWorker(QObject):
             self.dut_error.emit(cancel, str(exc))
         else:
             if start is None:
-                self.dut_copy_ready.emit(cancel, RecordTable.clipboard_text(rows), len(rows))
+                text, table = RecordTable.clipboard_formats(rows)
+                self.dut_copy_ready.emit(cancel, text, table, len(rows))
             else:
                 self.dut_page_ready.emit(cancel, start, rows)
 
@@ -374,7 +377,14 @@ class RecordTable(QAbstractTableModel):
                 row.description, row.result, row.status)
 
     @classmethod
-    def clipboard_text(cls, rows: Sequence[RecordRow]) -> str:
+    def clipboard_formats(cls, rows: Sequence[RecordRow]) -> tuple[str, str]:
         lines = ["\t".join(cls.columns)]
-        lines.extend("\t".join(_clipboard_cell(value) for value in cls._cells(row)) for row in rows)
-        return "\n".join(lines)
+        headers = "".join(f"<th>{escape(name)}</th>" for name in cls.columns)
+        table = [f"<table><tr>{headers}</tr>"]
+        for row in rows:
+            numeric = (0, 3, 5) if row.header.name in ("PTR", "MPR") else (0, 3)
+            cells = [_clipboard_cell(value, col in numeric) for col, value in enumerate(cls._cells(row))]
+            lines.append("\t".join(text for text, _ in cells))
+            table.append("<tr>" + "".join(cell for _, cell in cells) + "</tr>")
+        table.append("</table>")
+        return "\n".join(lines), "".join(table)

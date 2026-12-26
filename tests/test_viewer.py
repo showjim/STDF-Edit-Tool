@@ -7,6 +7,7 @@ from struct import pack
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 from PySide6.QtCore import QEvent, QItemSelectionModel, Qt
 from PySide6.QtGui import QHelpEvent
@@ -170,6 +171,7 @@ class ViewerTests(unittest.TestCase):
         self.wait_for(lambda: view.model.rowCount() == 3 and view.model.index(0, 0).data() == 2)
         view.search.clear.emit()
         self.wait_for(lambda: view.model.rowCount() == 4)
+        self.assertFalse(view.search.include_names.isChecked())
 
     def test_dut_from_filtered_test_preserves_search_and_jumps_to_original(self):
         view, dut = self.viewer, self.viewer.dut
@@ -232,12 +234,13 @@ class ViewerTests(unittest.TestCase):
         self.assertFalse(dut.copy_button.isEnabled())
 
     def test_dut_shortcut_copies_off_page_rows_in_file_order_as_safe_cells(self):
-        name = b"=1+2\tA\r\nB"
-        ptr = pack("<IBBBBfB", 42, 1, 0, 0, 0, -2.5, len(name)) + name
-        mpr = pack("<IBBBBHHfff", 43, 1, 0, 0, 0, 0, 3, 1.0, 2.0, 3.0)
+        name = b"=1+2\tA\r\nB<&"
+        ptr = pack("<IBBBBfB", 42, 1, 2, 0, 0, -2.5, len(name)) + name
+        mpr = pack("<IBBBBHHfff", 43, 1, 2, 0, 0, 0, 3, 1.0, 2.0, 3.0)
+        prr = pack("<HBBBBBHHHhhI", 23, 5, 20, 1, 2, 0, 130, 1, 7, 0, 0, 1) + b"\x0500042"
         self.path.write_bytes(
-            FAR + b"\x02\x00\x05\x0a\x01\x00" + (pack("<HBB", len(ptr), 15, 10) + ptr) * 129
-            + pack("<HBB", len(mpr), 15, 15) + mpr + pack("<HBBBBBHH", 7, 5, 20, 1, 0, 0, 130, 1)
+            FAR + b"\x02\x00\x05\x0a\x01\x02" + (pack("<HBB", len(ptr), 15, 10) + ptr) * 129
+            + pack("<HBB", len(mpr), 15, 15) + mpr + prr
         )
         view, dut = self.viewer, self.viewer.dut
         view.open_path(self.path)
@@ -250,15 +253,27 @@ class ViewerTests(unittest.TestCase):
         flags = QItemSelectionModel.SelectionFlag
         selection.select(dut.model.index(130, 0), flags.ClearAndSelect | flags.Rows)
         selection.select(dut.model.index(1, 0), flags.Select | flags.Rows)
+        selection.select(dut.model.index(131, 0), flags.Select | flags.Rows)
         with patch.object(QApplication, "clipboard") as clipboard:
-            write = clipboard.return_value.setText
             QTest.keyClick(dut.table, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
-            self.wait_for(lambda: write.called)
-            write.assert_called_once_with(
-                "Record #\tType\tHead/Site\tTest #\tName / ID\tResult / Bin\tP/F\n"
-                "3\tPTR\t1/0\t42\t'=1+2\\tA\\r\\nB\t-2.5\tPass\n"
-                "132\tMPR\t1/0\t43\t\t1, 2 (+1)\tPass"
-            )
+            self.wait_for(lambda: "Copied" in dut.status.text())
+            write = clipboard.return_value.setMimeData
+            write.assert_called_once()
+            data = write.call_args.args[0]
+        self.assertEqual(
+            data.text(),
+            "Record #\tType\tHead/Site\tTest #\tName / ID\tResult / Bin\tP/F\n"
+            "3\tPTR\t1/2\t42\t'=1+2\\tA\\r\\nB<&\t-2.5\tPass\n"
+            "132\tMPR\t1/2\t43\t\t1, 2 (+1)\tPass\n"
+            "133\tPRR\t1/2\t\t00042\tHB 1  SB 7\tPass",
+        )
+        rows = ElementTree.fromstring(data.html()).findall("tr")
+        self.assertEqual([len(row) for row in rows], [7, 7, 7, 7])
+        for cell, original in ((rows[1][2], "1/2"), (rows[1][4], "=1+2\\tA\\r\\nB<&"), (rows[3][4], "00042")):
+            self.assertEqual(cell.text, original)
+            self.assertIn(r'mso-number-format:"\@"', cell.get("style", ""))
+        self.assertNotIn("mso-number-format", rows[1][5].get("style", ""))
+        self.assertEqual(rows[3][5].text, "HB 1  SB 7")
 
     def test_dut_copy_limit_does_not_truncate_the_view_or_replace_the_clipboard(self):
         point = pack("<HBBIBBBBf", 12, 15, 10, 42, 1, 0, 0, 0, 1.5)
@@ -277,7 +292,7 @@ class ViewerTests(unittest.TestCase):
         selection = dut.table.selectionModel()
         flags = QItemSelectionModel.SelectionFlag
         with patch.object(QApplication, "clipboard") as clipboard:
-            write = clipboard.return_value.setText
+            write = clipboard.return_value.setMimeData
             selection.select(dut.model.index(0, 0), flags.Deselect | flags.Rows)
             dut.copy_button.click()
             self.assertIn("10,000", dut.status.text())
@@ -286,11 +301,10 @@ class ViewerTests(unittest.TestCase):
             dut.copy_button.click()
             self.wait_for(lambda: write.called)
             write.assert_called_once()
-            lines = write.call_args.args[0].splitlines()
+            lines = write.call_args.args[0].text().splitlines()
             self.assertEqual(len(lines), 10_001)
             self.assertTrue(lines[1].startswith("3\tPTR\t"))
             self.assertTrue(lines[-1].startswith("10002\tPTR\t"))
-        self.assertFalse(view.search.include_names.isChecked())
 
     def test_cancel_leaves_a_browsable_prefix_and_reopening_resets_it(self):
         view = self.viewer
