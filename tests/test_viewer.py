@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from unittest.mock import patch
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, Qt
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox, QToolTip
@@ -170,6 +170,126 @@ class ViewerTests(unittest.TestCase):
         self.wait_for(lambda: view.model.rowCount() == 3 and view.model.index(0, 0).data() == 2)
         view.search.clear.emit()
         self.wait_for(lambda: view.model.rowCount() == 4)
+
+    def test_dut_from_filtered_test_preserves_search_and_jumps_to_original(self):
+        view, dut = self.viewer, self.viewer.dut
+        view.open_path(DEMO)
+        self.wait_for(view.editor.mode.isEnabled)
+        self.assertFalse(view.dut_button.isEnabled())
+        view.search.failures.setChecked(True)
+        view.types.setCurrentItem(view.types.findItems("PTR", Qt.MatchFlag.MatchExactly)[0])
+        self.wait_for(lambda: view.model.rowCount() == 108 and "#463" in view.title.text())
+        view.dut_button.click()
+        self.wait_for(lambda: dut.table.currentIndex().data() == 463)
+        self.assertIn("PIR #410 to PRR #464", dut.summary.text())
+        self.assertIn("Test records: 51", dut.summary.text())
+        self.assertEqual(dut.model.rowCount(), 53)
+        QTest.keyClick(dut, Qt.Key.Key_Escape)
+        self.assertFalse(dut.isVisible())
+        self.assertEqual(view.table.currentIndex().data(), 463)
+
+        view.dut_button.click()
+        self.wait_for(lambda: dut.model.index(0, 0).data() == 410)
+        dut.table.selectRow(0)
+        dut.file_button.click()
+        self.wait_for(lambda: view.table.currentIndex().data() == 410)
+        self.assertFalse(dut.isVisible())
+        self.assertEqual(view.context_button.text(), "Back to results")
+        view.context_button.click()
+        self.wait_for(lambda: view.table.currentIndex().data() == 463)
+        self.assertEqual(view.model.rowCount(), 108)
+        self.assertTrue(view.search.failures.isChecked())
+
+    def test_dut_distinguishes_empty_pair_from_standalone_prr_after_cancel(self):
+        pir = b"\x02\x00\x05\x0a\x01\x00"
+        prr = pack("<HBBBBBHHHhhI", 19, 5, 20, 1, 0, 8, 9, 4, 7, -32768, -32768, 12) + b"\x01A"
+        self.path.write_bytes(FAR + pir + prr + prr)
+        view, dut = self.viewer, self.viewer.dut
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 4)
+        view.table.selectRow(3)
+        self.wait_for(view.dut_button.isEnabled)
+        view.dut_button.click()
+        dut.close_button.click()
+        view.table.selectRow(1)
+        self.wait_for(lambda: "#2" in view.title.text())
+        view.dut_button.click()
+        self.wait_for(lambda: dut.model.index(1, 0).data() == 3)
+        self.assertIn("No test records logged", dut.summary.text())
+        self.assertIn("PART_ID: A", dut.summary.text())
+        self.assertIn("PRR: Fail", dut.summary.text())
+        self.assertIn("HB 4  SB 7", dut.summary.text())
+        self.assertNotIn("X/Y", dut.summary.text())
+        dut.table.doubleClicked.emit(dut.model.index(1, 1))
+        self.assertEqual(view.table.currentIndex().data(), 3)
+
+        view.table.selectRow(3)
+        self.wait_for(lambda: "#4" in view.title.text())
+        view.dut_button.click()
+        self.wait_for(lambda: "No matching PIR" in dut.summary.text())
+        self.assertEqual(dut.model.rowCount(), 0)
+        self.assertFalse(dut.file_button.isEnabled())
+        self.assertFalse(dut.copy_button.isEnabled())
+
+    def test_dut_shortcut_copies_off_page_rows_in_file_order_as_safe_cells(self):
+        name = b"=1+2\tA\r\nB"
+        ptr = pack("<IBBBBfB", 42, 1, 0, 0, 0, -2.5, len(name)) + name
+        mpr = pack("<IBBBBHHfff", 43, 1, 0, 0, 0, 0, 3, 1.0, 2.0, 3.0)
+        self.path.write_bytes(
+            FAR + b"\x02\x00\x05\x0a\x01\x00" + (pack("<HBB", len(ptr), 15, 10) + ptr) * 129
+            + pack("<HBB", len(mpr), 15, 15) + mpr + pack("<HBBBBBHH", 7, 5, 20, 1, 0, 0, 130, 1)
+        )
+        view, dut = self.viewer, self.viewer.dut
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 133)
+        view.table.selectRow(1)
+        self.wait_for(view.dut_button.isEnabled)
+        view.dut_button.click()
+        self.wait_for(lambda: dut.model.rowCount() == 132 and dut.table.hasFocus())
+        selection = dut.table.selectionModel()
+        flags = QItemSelectionModel.SelectionFlag
+        selection.select(dut.model.index(130, 0), flags.ClearAndSelect | flags.Rows)
+        selection.select(dut.model.index(1, 0), flags.Select | flags.Rows)
+        with patch.object(QApplication, "clipboard") as clipboard:
+            write = clipboard.return_value.setText
+            QTest.keyClick(dut.table, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+            self.wait_for(lambda: write.called)
+            write.assert_called_once_with(
+                "Record #\tType\tHead/Site\tTest #\tName / ID\tResult / Bin\tP/F\n"
+                "3\tPTR\t1/0\t42\t'=1+2\\tA\\r\\nB\t-2.5\tPass\n"
+                "132\tMPR\t1/0\t43\t\t1, 2 (+1)\tPass"
+            )
+
+    def test_dut_copy_limit_does_not_truncate_the_view_or_replace_the_clipboard(self):
+        point = pack("<HBBIBBBBf", 12, 15, 10, 42, 1, 0, 0, 0, 1.5)
+        self.path.write_bytes(
+            FAR + b"\x02\x00\x05\x0a\x01\x00" + point * 10_000
+            + pack("<HBBBBBHH", 7, 5, 20, 1, 0, 0, 10_000, 1)
+        )
+        view, dut = self.viewer, self.viewer.dut
+        view.open_path(self.path)
+        self.wait_for(lambda: view.model.rowCount() == 10_003)
+        view.table.selectRow(1)
+        self.wait_for(view.dut_button.isEnabled)
+        view.dut_button.click()
+        self.wait_for(lambda: dut.model.index(10_001, 0).data() == 10_003)
+        dut.table.selectAll()
+        selection = dut.table.selectionModel()
+        flags = QItemSelectionModel.SelectionFlag
+        with patch.object(QApplication, "clipboard") as clipboard:
+            write = clipboard.return_value.setText
+            selection.select(dut.model.index(0, 0), flags.Deselect | flags.Rows)
+            dut.copy_button.click()
+            self.assertIn("10,000", dut.status.text())
+            write.assert_not_called()
+            selection.select(dut.model.index(10_001, 0), flags.Deselect | flags.Rows)
+            dut.copy_button.click()
+            self.wait_for(lambda: write.called)
+            write.assert_called_once()
+            lines = write.call_args.args[0].splitlines()
+            self.assertEqual(len(lines), 10_001)
+            self.assertTrue(lines[1].startswith("3\tPTR\t"))
+            self.assertTrue(lines[-1].startswith("10002\tPTR\t"))
         self.assertFalse(view.search.include_names.isChecked())
 
     def test_cancel_leaves_a_browsable_prefix_and_reopening_resets_it(self):
@@ -187,6 +307,7 @@ class ViewerTests(unittest.TestCase):
         view.jump.setText("2")
         view.go.click()
         self.wait_for(lambda: "PTR" in view.title.text())
+        self.assertFalse(view.dut_button.isEnabled())
         view.open_path(DEMO)
         self.wait_for(lambda: view.model.rowCount() == 59_890 and "FAR" in view.title.text())
         self.assertNotIn("Partial", view.status.text())
@@ -214,6 +335,10 @@ class ViewerTests(unittest.TestCase):
         self.assertFalse(view.editor.mode.isEnabled())
         self.assertIn("unverified", view.recovery_warning.text().lower())
         self.assertTrue(view.recovery_warning.isVisible())
+        view.jump.setText("12")
+        view.go.click()
+        self.wait_for(lambda: "PTR" in view.title.text())
+        self.assertFalse(view.dut_button.isEnabled())
         view.open_path(DEMO)
         self.wait_for(view.editor.mode.isEnabled)
         self.assertFalse(view.recovery_warning.isVisible())

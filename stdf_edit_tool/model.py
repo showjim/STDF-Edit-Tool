@@ -1,6 +1,7 @@
 """The file worker owns the index. The GUI keeps only recently viewed pages."""
 
 from collections import OrderedDict
+from collections.abc import Sequence
 from concurrent.futures import CancelledError
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -16,11 +17,23 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersisten
 from .edits import Change, Patch, initial_sequence_end, prepare, save_copy
 from .fields import Field, FieldError, RecordRow, RecordSummaries, decode_fields
 from .index import LOCAL_TEMP, RecordHeader, StdfFormatError, open_index
-from .search import Query, Search
+from .search import Query, Search, find_dut
 
 
 _NUMBER = Struct("<Q")
 _PAGE_SIZE = 64
+_CELL_ESCAPES = str.maketrans({"\t": r"\t", "\r": r"\r", "\n": r"\n", "\0": r"\0"})
+
+
+def _clipboard_cell(value: str | int) -> str:
+    text = str(value).translate(_CELL_ESCAPES)
+    if text.lstrip().startswith(("=", "+", "-", "@", '"')):
+        # Keep signed numbers numeric, but do not let a spreadsheet evaluate STDF text.
+        try:
+            float(text)
+        except ValueError:
+            return "'" + text
+    return text
 
 
 @dataclass(frozen=True)
@@ -45,6 +58,10 @@ class FileWorker(QObject):
     unpacking = Signal(int)
     page_ready = Signal(int, int, object)
     fields_ready = Signal(int, object, str)
+    dut_found = Signal(object, object)
+    dut_page_ready = Signal(object, int, object)
+    dut_copy_ready = Signal(object, str, int)
+    dut_error = Signal(object, str)
     stopped = Signal(str)
     reviewed = Signal(object, object)
     edit_error = Signal(str)
@@ -203,6 +220,34 @@ class FileWorker(QObject):
         if self._timer.isActive():
             self._timer.start(16)  # Give a newly requested page or field list one frame to render.
 
+    @Slot(object, int)
+    def locate_dut(self, cancel: Event, number: int) -> None:
+        try:
+            attempt = find_dut(self._index, number, cancel)
+        except CancelledError:
+            return
+        except (OSError, ValueError) as exc:
+            self.dut_error.emit(cancel, str(exc))
+        else:
+            self.dut_found.emit(cancel, attempt)
+
+    @Slot(object, object, object)
+    def load_dut_rows(self, cancel: Event, start: int | None, numbers: Sequence[int]) -> None:
+        try:
+            self._index.check_source()
+            rows = []
+            for number in numbers:
+                if cancel.is_set():
+                    return
+                rows.append(self._summaries.row(self._index.record(number)))
+        except (OSError, ValueError) as exc:
+            self.dut_error.emit(cancel, str(exc))
+        else:
+            if start is None:
+                self.dut_copy_ready.emit(cancel, RecordTable.clipboard_text(rows), len(rows))
+            else:
+                self.dut_page_ready.emit(cancel, start, rows)
+
     @Slot(object)
     def load_fields(self, header: RecordHeader) -> None:
         try:
@@ -321,5 +366,15 @@ class RecordTable(QAbstractTableModel):
         row = self.row_at(index.row())
         if row is None:
             return None
+        return self._cells(row)[index.column()]
+
+    @staticmethod
+    def _cells(row: RecordRow) -> tuple[int | str, ...]:
         return (row.header.number, row.header.name, row.head_site, row.test,
-                row.description, row.result, row.status)[index.column()]
+                row.description, row.result, row.status)
+
+    @classmethod
+    def clipboard_text(cls, rows: Sequence[RecordRow]) -> str:
+        lines = ["\t".join(cls.columns)]
+        lines.extend("\t".join(_clipboard_cell(value) for value in cls._cells(row)) for row in rows)
+        return "\n".join(lines)
