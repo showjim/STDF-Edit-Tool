@@ -3,10 +3,13 @@ import os
 import unittest
 from concurrent.futures import CancelledError
 from pathlib import Path
+from struct import pack
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import patch
 
 from stdf_edit_tool.index import StdfFormatError, open_index
+from stdf_edit_tool.search import find_dut
 
 
 DEMO = Path(__file__).resolve().parents[1] / "sample_stdf" / "demofile.stdf"
@@ -54,6 +57,65 @@ class RecordIndexTests(unittest.TestCase):
             self.assertEqual(index.record(3).offset, 13)
             self.assertEqual(index.record(4).name, "EPS")
         self.assertEqual(path.read_bytes(), data)
+
+    def test_dut_from_each_record_preserves_interleaved_attempts_and_scan_continuations(self):
+        def record(typ, sub, body):
+            return pack("<HBB", len(body), typ, sub) + body
+
+        def prr(head, site):
+            return record(5, 20, pack("<BBBHHHhhI", head, site, 8, 5, 4, 7, 0, -3, 10) + b"\x01A")
+
+        pir = record(5, 10, b"\x01\x00")
+        ptr = pack("<IBBBBf", 42, 1, 0, 0, 0, 1.25)
+        scan = pack("<IBBHB", 45, 1, 0, 1, 0)
+        data = (
+            FAR + pir + record(5, 10, b"\x01\x01") + record(5, 10, b"\x02\x00")
+            + record(15, 10, ptr) + record(15, 10, pack("<IBBBBf", 42, 1, 1, 0, 0, 2.5))
+            + record(50, 30, b"\x03msg") + record(15, 15, pack("<IBBBBHHf", 43, 1, 0, 0, 0, 0, 1, 3.0))
+            + record(15, 20, pack("<IBBB", 44, 1, 0, 0)) + prr(1, 1)
+            + record(15, 10, pack("<IBBBBf", 42, 2, 0, 0, 0, 2.5))
+            + record(15, 30, b"\x01" + scan) + record(15, 30, b"\0" + scan)
+            + prr(2, 0) + prr(1, 0) + pir + prr(1, 0)
+        )
+        with open_index(self.sample(data)) as index:
+            index.scan()
+            expected = [2, 5, 8, 9, 12, 13, 15]
+            for row, number in enumerate(expected):
+                with self.subTest(number=number):
+                    attempt = find_dut(index, number, Event())
+                    self.assertEqual(list(attempt.numbers), expected)
+                    self.assertEqual(attempt.selected_row, row)
+                    self.assertEqual(attempt.coordinates, (0, -3))
+                    self.assertEqual(attempt.result.status, "Fail")
+            self.assertEqual(list(find_dut(index, 17, Event()).numbers), [16, 17])
+
+    def test_dut_refuses_to_guess_across_missing_or_overlapping_boundaries(self):
+        pir = b"\x02\x00\x05\x0a\x01\x00"
+        prr = pack("<HBBBBBHH", 7, 5, 20, 1, 0, 0, 1, 1)
+        point = pack("<HBBIBBBBf", 12, 15, 10, 42, 1, 0, 0, 0, 2.5)
+        for records, number, message in (
+            (prr, 2, "No matching PIR"),
+            (pir + prr + point, 4, "No matching PIR"),
+            (pir + point, 3, "No matching PRR"),
+            (pir + pir + point + prr, 2, "Overlapping PIR"),
+            (pir + pir + point + prr, 4, "Overlapping PIR"),
+            (pir + b"\x01\x00\x05\x0a\x01" + prr, 2, "SITE_NUM"),
+        ):
+            with self.subTest(number=number, message=message), open_index(self.sample(FAR + records)) as index:
+                index.scan()
+                with self.assertRaisesRegex(ValueError, message):
+                    find_dut(index, number, Event())
+
+    def test_dut_requires_complete_input_and_can_be_cancelled(self):
+        with open_index(DEMO) as index:
+            index.scan(464)
+            cancel = Event()
+            with self.assertRaisesRegex(ValueError, "complete"):
+                find_dut(index, 463, cancel)
+            index.scan()
+            cancel.set()
+            with self.assertRaises(CancelledError):
+                find_dut(index, 463, cancel)
 
     def test_truncation_retains_only_complete_records(self):
         for tail, reason in [(b"\x04\x00\x0f", "header"), (b"\x08\x00\x0f\x0a" + FAR, "body")]:

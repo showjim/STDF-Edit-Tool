@@ -1,14 +1,18 @@
 """Incremental searches in original file order, including interleaved test sites."""
 
+from array import array
 from collections import deque
+from collections.abc import Iterator, Sequence
+from concurrent.futures import CancelledError
 from dataclasses import dataclass
+from threading import Event
 
-from .fields import Field, FieldError, Value, Verdict, read_fields, test_prefix, verdict
+from .fields import Field, FieldError, RecordRow, Value, Verdict, read_fields, test_prefix, verdict
 from .index import RecordHeader, RecordIndex
 
 
 _TESTS = {"PTR", "MPR", "FTR", "STR"}
-_PART_RECORDS = _TESTS | {"PIR", "PRR"}
+DUT_RECORDS = _TESTS | {"PIR", "PRR"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +45,87 @@ def _site(values: dict[str, Value]) -> tuple[int, int] | None:
     if isinstance(head, int) and isinstance(site, int):
         return head, site
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class DutAttempt:
+    numbers: Sequence[int]
+    selected_row: int
+    result: RecordRow
+    coordinates: tuple[int, int] | None
+
+
+def _nearby(index: RecordIndex, number: int, cancel: Event, *, backwards: bool = False) -> Iterator[RecordHeader]:
+    while 1 <= number <= len(index):
+        if cancel.is_set():
+            raise CancelledError
+        if backwards:
+            count = min(512, number)
+            yield from reversed(index.headers(number - count + 1, count))
+            number -= count
+        else:
+            count = min(512, len(index) - number + 1)
+            yield from index.headers(number, count)
+            number += count
+
+
+def _dut_record(index: RecordIndex, header: RecordHeader) -> tuple[tuple[int, int], dict[str, Value]]:
+    try:
+        if header.name in _TESTS:
+            values = test_prefix(header.name, index.payload(header), index.cpu_type)
+        else:
+            values = {f.name: f.value for f in read_fields(index, header)}
+    except FieldError as exc:
+        raise FieldError(f"Record #{header.number}: {exc}") from exc
+    key = _site(values)
+    if key is None:
+        raise FieldError(f"{header.name} #{header.number} is missing HEAD_NUM or SITE_NUM.")
+    return key, values
+
+
+def find_dut(index: RecordIndex, number: int, cancel: Event) -> DutAttempt:
+    """Locate one attempt in the original file, retaining only its row numbers and PRR summary."""
+    if not index.complete:
+        raise ValueError("Show DUT requires a complete, verified scan.")
+    index.check_source()
+    selected = index.record(number)
+    if selected.name not in DUT_RECORDS:
+        raise ValueError(f"{selected.name} is not a DUT record.")
+    key, _ = _dut_record(index, selected)
+    start = number if selected.name == "PIR" else None
+    overlap = f"Overlapping PIR records for head {key[0]}, site {key[1]}. Cannot identify one attempt."
+
+    # Check one boundary before the candidate PIR: a second open PIR makes both ambiguous.
+    for header in _nearby(index, number - 1, cancel, backwards=True):
+        if header.name in ("MIR", "MRR"):
+            break
+        if header.name not in ("PIR", "PRR") or _dut_record(index, header)[0] != key:
+            continue
+        if header.name == "PRR":
+            break
+        if start is not None:
+            raise ValueError(overlap)
+        start = header.number
+    if start is None:
+        raise ValueError(f"No matching PIR for {selected.name} #{number}.")
+
+    numbers = array("Q", [start])
+    for header in _nearby(index, start + 1, cancel):
+        if header.name in ("MIR", "MRR"):
+            break
+        if header.name not in DUT_RECORDS:
+            continue
+        site, values = _dut_record(index, header)
+        if site != key:
+            continue
+        if header.name == "PIR":
+            raise ValueError(overlap)
+        numbers.append(header.number)
+        if header.name == "PRR":
+            x, y = values.get("X_COORD"), values.get("Y_COORD")
+            coordinates = (x, y) if isinstance(x, int) and isinstance(y, int) and -32768 not in (x, y) else None
+            return DutAttempt(numbers, numbers.index(number), RecordRow.from_fields(header, values), coordinates)
+    raise ValueError(f"No matching PRR for PIR #{start}.")
 
 
 class Search:
@@ -107,7 +192,7 @@ class Search:
             return False
         if self._type_only:
             return True
-        if query.by_part and header.name not in _PART_RECORDS:
+        if query.by_part and header.name not in DUT_RECORDS:
             return False
         if query.test is not None and header.name not in _TESTS and header.name != "TSR":
             return False
