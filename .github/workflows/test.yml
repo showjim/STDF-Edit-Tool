@@ -1,0 +1,65 @@
+name: Pull request tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    name: Read Python range from pyproject.toml
+    runs-on: windows-latest
+    outputs:
+      supported: ${{ steps.matrix.outputs.versions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+          check-latest: true
+      - run: python -m pip install packaging
+      - name: Select stable Python versions allowed by pyproject.toml
+        id: matrix
+        shell: python
+        run: |
+          import json, os, sys, tomllib
+          from packaging.specifiers import SpecifierSet
+
+          with open("pyproject.toml", "rb") as project:
+              supported = SpecifierSet(tomllib.load(project)["project"]["requires-python"])
+          # Example: >=3.11 with 3.15 as the latest stable runs 3.11 through 3.15.
+          versions = []
+          for minor in range(sys.version_info.minor + 1):
+              candidate = f"3.{minor}"
+              if candidate in supported:
+                  versions.append(candidate)
+          if not versions:
+              raise SystemExit(f"No stable Python versions match {supported}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("versions=" + json.dumps(versions), file=output)
+
+  test:
+    name: Test Python ${{ matrix.python }}
+    needs: versions
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ${{ fromJSON(needs.versions.outputs.supported) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install .
+      - name: Test the installed package
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -I -W default -m unittest discover -s tests -v
