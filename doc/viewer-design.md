@@ -199,7 +199,7 @@ not publish anything.
   New stable versions are included automatically if the package allows them.
 - **[Windows release](../.github/workflows/release.yml)** runs separately
   on uppercase version tags such as `V1.2.3`. Git tags do not identify a
-  branch, so the workflow checks that the tagged commit is in `master`'s
+  branch, so the workflow checks that the tagged commit is in `main`'s
   history. Otherwise it skips the build and publication. The build uses
   Python 3.14 x64 and attaches `STDF-Edit-Tool-V1.2.3-win64.zip` to the
   matching GitHub release, creating it if needed. Reruns replace the same

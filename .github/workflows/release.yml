@@ -8,12 +8,12 @@ permissions:
   contents: read
 
 jobs:
-  check-master:
-    name: Check that the tagged commit is on master
+  check-main:
+    name: Check that the tagged commit is on main
     if: github.event.deleted == false
     runs-on: windows-latest
     outputs:
-      on_master: ${{ steps.branch.outputs.on_master }}
+      on_main: ${{ steps.branch.outputs.on_main }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,17 +21,17 @@ jobs:
           persist-credentials: false
       - id: branch
         run: |
-          git merge-base --is-ancestor HEAD refs/remotes/origin/master
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
           if ($LASTEXITCODE -eq 1) {
-            Write-Host 'Skipping release: the tagged commit is not on master.'
+            Write-Host 'Skipping release: the tagged commit is not on main.'
             exit 0
           }
-          if ($LASTEXITCODE -ne 0) { throw 'Could not check master history' }
-          'on_master=true' >> $env:GITHUB_OUTPUT
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check main history' }
+          'on_main=true' >> $env:GITHUB_OUTPUT
 
   release:
-    needs: check-master
-    if: needs.check-master.outputs.on_master == 'true'
+    needs: check-main
+    if: needs.check-main.outputs.on_main == 'true'
     runs-on: windows-latest
     permissions:
       contents: write
